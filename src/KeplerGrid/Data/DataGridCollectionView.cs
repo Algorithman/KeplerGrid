@@ -109,6 +109,7 @@ public sealed partial class DataGridCollectionView :
         _allItems = EnumerateSource();
         _items = new List<object>(_allItems);
         ListenToProperties();
+        EnsureStatsWired();
         _tracker.Reconcile(_allItems);
         _ = GroupDescriptions;   // wire the collection before any consumer touches it
         AttachSource();
@@ -176,6 +177,7 @@ public sealed partial class DataGridCollectionView :
         _tracker.Reconcile(_allItems);
         ResetDistinctValues();
         RebuildGroups();
+        RecomputeAllStats();
         OnCountChanged();
         OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
     }
@@ -400,13 +402,21 @@ public sealed partial class DataGridCollectionView :
     private void Track(object? item)
     {
         _tracker.Track(item);
-        if (item is not null) TrackDistinctAdd(item);
+        if (item is not null)
+        {
+            TrackDistinctAdd(item);
+            TrackStatsAdd(item);
+        }
     }
 
     private void Untrack(object? item)
     {
         _tracker.Untrack(item);
-        if (item is not null) TrackDistinctRemove(item);
+        if (item is not null)
+        {
+            TrackDistinctRemove(item);
+            TrackStatsRemove(item);
+        }
     }
 
     /// <summary>Re-reads the source and reconciles item tracking without raising notifications.</summary>
@@ -418,6 +428,7 @@ public sealed partial class DataGridCollectionView :
         _tracker.Reconcile(_allItems);
         ResetDistinctValues();
         RebuildGroups();
+        RecomputeAllStats();
     }
 
     private void OnTrackedItemPropertyChanged(ItemPropertyChangedEventArgs e)
@@ -449,6 +460,7 @@ public sealed partial class DataGridCollectionView :
                 }
 
                 TrackDistinctPropertyChange(e.Item, e.PropertyName);
+                TrackStatsPropertyChange(e.Item, e.PropertyName);
                 GroupsItemChanged(e.Item, e.PropertyName);
                 return;
             }
@@ -462,6 +474,7 @@ public sealed partial class DataGridCollectionView :
 
         ItemPropertyChanged?.Invoke(this, e with { Index = index });
         TrackDistinctPropertyChange(e.Item, e.PropertyName);
+        TrackStatsPropertyChange(e.Item, e.PropertyName);
 
         // If a sort key changed, the item may belong elsewhere now.
         if (SortDescriptions.Count > 0 && (e.PropertyName is null || SortIndex.Contains(e.PropertyName)))

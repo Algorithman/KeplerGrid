@@ -49,7 +49,7 @@ public sealed record GroupRow(RowKind Kind, object? Item, Group? Group, int Leve
 }
 
 /// <summary>A node of the group tree. The root has no key and level -1.</summary>
-public sealed class Group
+public sealed partial class Group
 {
     private readonly List<Group> _children = new();
     private readonly List<object> _leafItems = new();
@@ -191,7 +191,7 @@ public sealed class Group
 }
 
 /// <summary>Data for <see cref="DataGridCollectionView.GroupExpanding"/> and <see cref="DataGridCollectionView.GroupCollapsing"/>.</summary>
-public sealed class GroupExpansionEventArgs(Group group) : CancelEventArgs
+public sealed partial class GroupExpansionEventArgs(Group group) : CancelEventArgs
 {
     /// <summary>The group being expanded or collapsed.</summary>
     public Group Group { get; } = group;

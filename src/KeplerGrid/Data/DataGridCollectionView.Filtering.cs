@@ -262,6 +262,7 @@ public sealed partial class DataGridCollectionView
         if (!changed && _items.Count == before) return;
 
         RebuildGroups();
+        RecomputeAllStats();
         OnCountChanged();
         OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
     }

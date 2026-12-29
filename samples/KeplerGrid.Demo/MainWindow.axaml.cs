@@ -21,6 +21,7 @@ public partial class MainWindow : Window
 
         Grid.AfterSelectionChanged += (_, _) => UpdateStatus();
         Grid.CurrentChanged += (_, _) => UpdateStatus();
+        Grid.View.CollectionChanged += (_, _) => UpdateStatus();   // sort and filter changes re-render the rows
         UpdateStatus();
     }
 
@@ -65,14 +66,17 @@ public partial class MainWindow : Window
         var current = Grid.CurrentItem is SampleEmployee employee
             ? $" · current: #{employee.Id} {employee.Name}"
             : "";
+        var filter = Grid.View.IsFiltered
+            ? $" · filter: {Grid.View.Count:N0} of {Grid.View.AllItems.Count:N0} rows"
+            : "";
         if (Grid.SelectionUnit == SelectionUnit.Cell)
         {
             var cells = Grid.SelectedCellRanges.Sum(r => r.Rows.Count * r.Columns.Count);
-            Status.Text = $"{cells:N0} cells selected ({Grid.SelectedItems.Count:N0} rows involved){current}";
+            Status.Text = $"{cells:N0} cells selected ({Grid.SelectedItems.Count:N0} rows involved){current}{filter}";
         }
         else
         {
-            Status.Text = $"{Grid.SelectedItems.Count:N0} rows selected{current}";
+            Status.Text = $"{Grid.SelectedItems.Count:N0} rows selected{current}{filter}";
         }
     }
 
@@ -98,6 +102,12 @@ public partial class MainWindow : Window
 
     private void OnRowSelectorChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
         Grid.ShowRowSelector = RowSelectorCheck.IsChecked == true;
+
+    private void OnFilterRowChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        Grid.ShowFilterRow = FilterRowCheck.IsChecked == true;
+        UpdateStatus();
+    }
 }
 
 /// <summary>The demo's sample row: a mix of shapes so sorting shows typed comparisons.</summary>

@@ -18,8 +18,9 @@
             <CheckBox x:Name="FreezeCheck" Content="Freeze first column" Margin="0,0,16,0" IsCheckedChanged="OnFreezeChanged" />
             <CheckBox x:Name="SortIndexCheck" Content="Sort numbers" IsChecked="True" Margin="0,0,16,0" IsCheckedChanged="OnSortIndexChanged" />
             <CheckBox x:Name="RowSelectorCheck" Content="Row selector" Margin="0,0,16,0" IsCheckedChanged="OnRowSelectorChanged" />
+            <CheckBox x:Name="FilterRowCheck" Content="Filter row" Margin="0,0,16,0" IsCheckedChanged="OnFilterRowChanged" />
             <TextBlock VerticalAlignment="Center" Opacity="0.7"
-                       Text="Click a header to sort (additive) — click, Ctrl, Shift or drag to select; arrows, Tab, PgUp/PgDn, Home/End navigate; Space toggles." />
+                       Text="Click a header to sort (additive) — click, Ctrl, Shift or drag to select; arrows, Tab, PgUp/PgDn, Home/End navigate; Space toggles; the filter row parses &gt; 30, a OR b, NOT x, NULL." />
         </WrapPanel>
 
         <Border Grid.Row="1"

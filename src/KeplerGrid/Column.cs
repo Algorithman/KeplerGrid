@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
+using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
 using KeplerGrid.Data;
@@ -54,6 +55,12 @@ public class Column : AvaloniaObject
 
     public static readonly StyledProperty<bool> AllowSortProperty =
         AvaloniaProperty.Register<Column, bool>(nameof(AllowSort), defaultValue: true);
+
+    public static readonly StyledProperty<bool> AllowFilterProperty =
+        AvaloniaProperty.Register<Column, bool>(nameof(AllowFilter), defaultValue: true);
+
+    public static readonly StyledProperty<IDataTemplate?> FilterEditorTemplateProperty =
+        AvaloniaProperty.Register<Column, IDataTemplate?>(nameof(FilterEditorTemplate));
 
     public static readonly StyledProperty<int> SortingLevelProperty =
         AvaloniaProperty.Register<Column, int>(nameof(SortingLevel), defaultValue: -1);
@@ -145,6 +152,25 @@ public class Column : AvaloniaObject
         set => SetValue(AllowSortProperty, value);
     }
 
+    /// <summary>Whether the filter row offers an editor for this column. The item property's own <see cref="ItemProperty.AllowAutoFilter"/> gate applies on top.</summary>
+    public bool AllowFilter
+    {
+        get => GetValue(AllowFilterProperty);
+        set => SetValue(AllowFilterProperty, value);
+    }
+
+    /// <summary>
+    /// The template the filter row builds this column's editor from. The template's data
+    /// context is the <see cref="Controls.FilterCell"/>, so an editor binds to its
+    /// <see cref="Controls.FilterCell.Text"/> two-way; without a template the default text box
+    /// bound to the same property is used.
+    /// </summary>
+    public IDataTemplate? FilterEditorTemplate
+    {
+        get => GetValue(FilterEditorTemplateProperty);
+        set => SetValue(FilterEditorTemplateProperty, value);
+    }
+
     /// <summary>
     /// The column's sort level in the view's multi-sort (0 = primary), mirrored from the view
     /// whenever its sort changes; -1 while unsorted. Headers render the level as a 1-based
@@ -182,6 +208,32 @@ public class Column : AvaloniaObject
             TextWrapping = TextWrapping,
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(4, 0),
+        });
+
+    private IDataTemplate? _defaultFilterTemplate;
+
+    /// <summary>
+    /// The template the filter row builds this column's editor with: the
+    /// <see cref="FilterEditorTemplate"/>, or the default text box bound two-way to the filter
+    /// cell's <see cref="Controls.FilterCell.Text"/>.
+    /// </summary>
+    internal IDataTemplate EffectiveFilterTemplate =>
+        FilterEditorTemplate ?? (_defaultFilterTemplate ??= CreateDefaultFilterTemplate());
+
+    private IDataTemplate CreateDefaultFilterTemplate() =>
+        new FuncDataTemplate<Controls.FilterCell>((cell, _) =>
+        {
+            var box = new TextBox
+            {
+                VerticalAlignment = VerticalAlignment.Stretch,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            box.Bind(TextBox.TextProperty, new Binding(nameof(Controls.FilterCell.Text))
+            {
+                Source = cell,
+                Mode = BindingMode.TwoWay,
+            });
+            return box;
         });
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)

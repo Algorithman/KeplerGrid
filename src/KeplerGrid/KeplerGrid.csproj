@@ -10,4 +10,10 @@
     <PackageReference Include="Avalonia" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The surfaces' internal seams (selection model, test harness flushes). -->
+    <InternalsVisibleTo Include="KeplerGrid.Tests" />
+    <InternalsVisibleTo Include="KeplerGrid.Tests.Avalonia" />
+  </ItemGroup>
+
 </Project>

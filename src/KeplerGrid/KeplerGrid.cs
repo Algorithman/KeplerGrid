@@ -43,6 +43,12 @@ public class KeplerGrid : TemplatedControl
     public static readonly StyledProperty<bool> ShowColumnManagerProperty =
         AvaloniaProperty.Register<KeplerGrid, bool>(nameof(ShowColumnManager), defaultValue: false);
 
+    public static readonly StyledProperty<bool> ShowFilterRowProperty =
+        AvaloniaProperty.Register<KeplerGrid, bool>(nameof(ShowFilterRow), defaultValue: false);
+
+    public static readonly StyledProperty<int> ApplyFilterDelayProperty =
+        AvaloniaProperty.Register<KeplerGrid, int>(nameof(ApplyFilterDelay), defaultValue: 700);
+
     public static readonly StyledProperty<int> FixedColumnCountProperty =
         AvaloniaProperty.Register<KeplerGrid, int>(nameof(FixedColumnCount), defaultValue: 0);
 
@@ -86,13 +92,18 @@ public class KeplerGrid : TemplatedControl
     {
         IControlTemplate template = new FuncControlTemplate<KeplerGrid>((parent, nameScope) =>
         {
+            var filterRow = new FilterRowPresenter();
             var manager = new ColumnManagerPanel();
             var headers = new HeadersPresenter();
             var rows = new RowsPresenter();
+            nameScope.Register("PART_FilterRow", filterRow);
             nameScope.Register("PART_ColumnManager", manager);
             nameScope.Register("PART_HeadersPresenter", headers);
             nameScope.Register("PART_RowsPresenter", rows);
 
+            filterRow.Bind(Control.IsVisibleProperty, parent.GetObservable(ShowFilterRowProperty));
+            filterRow.Bind(ColumnLayoutPanel.FixedColumnCountProperty, parent.GetObservable(FixedColumnCountProperty));
+            filterRow.Bind(FilterRowPresenter.ApplyFilterDelayProperty, parent.GetObservable(ApplyFilterDelayProperty));
             manager.Bind(Control.IsVisibleProperty, parent.GetObservable(ShowColumnManagerProperty));
             headers.Bind(ColumnLayoutPanel.FixedColumnCountProperty, parent.GetObservable(FixedColumnCountProperty));
             headers.Bind(HeadersPresenter.ShowSortIndexProperty, parent.GetObservable(ShowSortIndexProperty));
@@ -100,16 +111,20 @@ public class KeplerGrid : TemplatedControl
 
             // Each surface renders inside a clipping viewport; the surfaces themselves carry the
             // scroll transforms (headers only horizontal — pinned vertically — rows both ways).
+            var filterHost = new Border { ClipToBounds = true, Child = filterRow };
             var headersHost = new Border { ClipToBounds = true, Child = headers };
             var rowsHost = new Border { ClipToBounds = true, Child = rows };
 
             var layout = new Grid();
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Star));
-            Grid.SetRow(manager, 0);
-            Grid.SetRow(headersHost, 1);
-            Grid.SetRow(rowsHost, 2);
+            Grid.SetRow(filterHost, 0);
+            Grid.SetRow(manager, 1);
+            Grid.SetRow(headersHost, 2);
+            Grid.SetRow(rowsHost, 3);
+            layout.Children.Add(filterHost);
             layout.Children.Add(manager);
             layout.Children.Add(headersHost);
             layout.Children.Add(rowsHost);
@@ -141,6 +156,7 @@ public class KeplerGrid : TemplatedControl
     private IRowProvider? _provider;
     private RowsPresenter? _rowsPresenter;
     private HeadersPresenter? _headersPresenter;
+    private FilterRowPresenter? _filterRow;
     private ColumnManagerPanel? _columnManager;
     private TranslateTransform? _rowsTransform;
 
@@ -182,6 +198,23 @@ public class KeplerGrid : TemplatedControl
     {
         get => GetValue(ShowColumnManagerProperty);
         set => SetValue(ShowColumnManagerProperty, value);
+    }
+
+    /// <summary>Whether the fixed-header filter row with per-column editors is shown.</summary>
+    public bool ShowFilterRow
+    {
+        get => GetValue(ShowFilterRowProperty);
+        set => SetValue(ShowFilterRowProperty, value);
+    }
+
+    /// <summary>
+    /// The filter row's auto-apply delay in milliseconds: positive debounces the apply (default
+    /// 700), zero applies on every keystroke, negative applies when the editor loses focus.
+    /// </summary>
+    public int ApplyFilterDelay
+    {
+        get => GetValue(ApplyFilterDelayProperty);
+        set => SetValue(ApplyFilterDelayProperty, value);
     }
 
     /// <summary>How many of the first visible columns are frozen on the left while the rest scroll.</summary>
@@ -339,6 +372,24 @@ public class KeplerGrid : TemplatedControl
 
     /// <summary>Empties the selection.</summary>
     public void ClearSelection() => _selection.Clear(SelectionReason.Programmatic);
+
+    /// <summary>Clears every column's filter criterion and the filter row's texts.</summary>
+    public void ClearFilter()
+    {
+        if (_filterRow is not null)
+        {
+            _filterRow.ClearAll();
+            return;
+        }
+
+        foreach (var column in Columns)
+        {
+            if (column.FieldName is { } fieldName)
+            {
+                _view.SetFilterCriterion(fieldName, null);
+            }
+        }
+    }
 
     /// <summary>Adds an item to the selection (in single mode it replaces it). The item must be part of the view.</summary>
     public void AddToSelection(object item)
@@ -686,6 +737,9 @@ public class KeplerGrid : TemplatedControl
     /// <summary>The column manager row, once the control template is applied. Visible while <see cref="ShowColumnManager"/> is on.</summary>
     public ColumnManagerPanel? ColumnManager => _columnManager;
 
+    /// <summary>The filter row, once the control template is applied. Visible while <see cref="ShowFilterRow"/> is on.</summary>
+    public FilterRowPresenter? FilterRow => _filterRow;
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -976,6 +1030,7 @@ public class KeplerGrid : TemplatedControl
 
         _rowsPresenter = e.NameScope.Find<RowsPresenter>("PART_RowsPresenter");
         _headersPresenter = e.NameScope.Find<HeadersPresenter>("PART_HeadersPresenter");
+        _filterRow = e.NameScope.Find<FilterRowPresenter>("PART_FilterRow");
         _columnManager = e.NameScope.Find<ColumnManagerPanel>("PART_ColumnManager");
 
         _rowsTransform = new TranslateTransform();
@@ -1006,6 +1061,13 @@ public class KeplerGrid : TemplatedControl
             _headersPresenter.View = _view;
             _headersPresenter.PropertyChanged -= OnSurfacePropertyChanged;
             _headersPresenter.PropertyChanged += OnSurfacePropertyChanged;
+            SyncHeaderOffset();
+        }
+
+        if (_filterRow is not null)
+        {
+            _filterRow.Columns = Columns;
+            _filterRow.View = _view;
             SyncHeaderOffset();
         }
 
@@ -1091,9 +1153,19 @@ public class KeplerGrid : TemplatedControl
 
     private void SyncHeaderOffset()
     {
-        if (_headersPresenter is not null && _rowsPresenter is not null)
+        if (_rowsPresenter is null)
+        {
+            return;
+        }
+
+        if (_headersPresenter is not null)
         {
             _headersPresenter.Offset = new Vector(_rowsPresenter.Offset.X, 0);
+        }
+
+        if (_filterRow is not null)
+        {
+            _filterRow.Offset = new Vector(_rowsPresenter.Offset.X, 0);
         }
     }
 
@@ -1117,6 +1189,11 @@ public class KeplerGrid : TemplatedControl
         if (_headersPresenter is not null)
         {
             _headersPresenter.View = _view;
+        }
+
+        if (_filterRow is not null)
+        {
+            _filterRow.View = _view;
         }
 
         RefreshColumns();

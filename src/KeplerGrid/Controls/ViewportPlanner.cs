@@ -1,0 +1,74 @@
+namespace KeplerGrid.Controls;
+
+/// <summary>
+/// The outcome of comparing two viewport windows: which container slots are carried over
+/// (recycled in place), which need fresh containers, and which are released back to the pool.
+/// </summary>
+/// <param name="Keep">Old slots still visible (their containers are reused untouched).</param>
+/// <param name="Realize">New slots needing a container (reused from the pool or created).</param>
+/// <param name="Release">Old slots no longer visible (containers returned to the pool).</param>
+public readonly record struct ViewportPlan(
+    IReadOnlyList<int> Keep,
+    IReadOnlyList<int> Realize,
+    IReadOnlyList<int> Release);
+
+/// <summary>
+/// The recycling decision engine behind row and column realization: compares the old and new
+/// viewport windows and produces the minimal container churn. Pure logic, deliberately free of
+/// Avalonia — the realisation panel (M9 part 3) executes the plan against its container pools,
+/// and the same planner serves the fixed-region sub-panels and the per-column cell pools.
+/// </summary>
+public static class ViewportPlanner
+{
+    /// <summary>
+    /// Plans the transition between two viewport windows. <paramref name="newFirst"/> is clamped
+    /// so the window never starts beyond the data.
+    /// </summary>
+    public static ViewportPlan Plan(int oldFirst, int oldCount, int newFirst, int newCount, int totalCount)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(oldFirst);
+        ArgumentOutOfRangeException.ThrowIfNegative(oldCount);
+        ArgumentOutOfRangeException.ThrowIfNegative(newCount);
+        ArgumentOutOfRangeException.ThrowIfNegative(totalCount);
+
+        var maxFirst = Math.Max(0, totalCount - newCount);
+        newFirst = Math.Clamp(newFirst, 0, maxFirst);
+
+        // The window must never exceed the data: a short tail (or no data at all) shrinks it.
+        newCount = Math.Min(newCount, Math.Max(0, totalCount - newFirst));
+
+        var old = new HashSet<int>(Enumerable.Range(oldFirst, oldCount));
+        var news = new HashSet<int>(Enumerable.Range(newFirst, newCount));
+
+        var keep = new List<int>(news.Where(old.Contains).OrderBy(i => i));
+        var realize = new List<int>(news.Where(i => !old.Contains(i)).OrderBy(i => i));
+        var release = new List<int>(old.Where(i => !news.Contains(i)).OrderBy(i => i));
+
+        return new ViewportPlan(keep, realize, release);
+    }
+
+    /// <summary>
+    /// Computes the row window a viewport needs: the first row index and how many rows cover the
+    /// viewport, both clamped to the data. Pure arithmetic — the presenter feeds the result into
+    /// <see cref="Plan"/> together with the window it currently has realized.
+    /// </summary>
+    /// <param name="offsetY">The vertical scroll offset in pixels.</param>
+    /// <param name="viewportHeight">The visible height in pixels; zero yields an empty window.</param>
+    /// <param name="rowHeight">The uniform row height; must be positive.</param>
+    /// <param name="rowCount">The total number of rows.</param>
+    /// <returns>The window as (first row index, row count).</returns>
+    public static (int First, int Count) ComputeWindow(double offsetY, double viewportHeight, double rowHeight, int rowCount)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(offsetY);
+        ArgumentOutOfRangeException.ThrowIfNegative(viewportHeight);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(rowHeight);
+        ArgumentOutOfRangeException.ThrowIfNegative(rowCount);
+
+        var rawCount = (int)Math.Ceiling(viewportHeight / rowHeight);
+        var maxFirst = Math.Max(0, rowCount - rawCount);
+        var first = Math.Clamp((int)Math.Floor(offsetY / rowHeight), 0, maxFirst);
+        var count = Math.Min(rawCount, rowCount - first);
+
+        return (first, count);
+    }
+}

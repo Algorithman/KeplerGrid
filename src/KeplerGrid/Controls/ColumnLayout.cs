@@ -1,0 +1,127 @@
+using System;
+using System.Collections.Generic;
+using KeplerGrid;
+
+namespace KeplerGrid.Controls;
+
+/// <summary>
+/// One realized column position: the column plus its x offset and computed width in row
+/// coordinates. Slots are ordered by display order; <see cref="ColumnSlot.X"/> values are
+/// cumulative.
+/// </summary>
+public readonly record struct ColumnSlot(Column Column, double X, double Width);
+
+/// <summary>
+/// The column layout engine: turns the grid's columns and the available width into per-column
+/// slots. Absolute widths keep their size, star widths share the space left over, and both are
+/// clamped to each column's <see cref="Column.MinWidth"/>/<see cref="Column.MaxWidth"/>. Pure
+/// logic — the presenter consumes the slots for cell realization and arrangement.
+/// </summary>
+/// <remarks>
+/// Clamping a star column does not redistribute the freed space to the others yet; that
+/// refinement lands with the column-resize work (M10). Auto widths behave as one star until
+/// content-based sizing arrives.
+/// </remarks>
+public static class ColumnLayout
+{
+    /// <summary>Measures the visible columns against <paramref name="availableWidth"/>.</summary>
+    public static IReadOnlyList<ColumnSlot> Measure(IEnumerable<Column> columns, double availableWidth)
+    {
+        List<Column> visible = new();
+        foreach (var column in columns)
+        {
+            if (column.Visible)
+            {
+                visible.Add(column);
+            }
+        }
+
+        var widths = new double[visible.Count];
+        var isStar = new bool[visible.Count];
+        var starShares = new double[visible.Count];
+        var fixedTotal = 0d;
+        var starTotal = 0d;
+
+        for (var i = 0; i < visible.Count; i++)
+        {
+            var column = visible[i];
+            if (column.Width.IsAbsolute)
+            {
+                widths[i] = Clamp(column.Width.Value, column);
+                fixedTotal += widths[i];
+            }
+            else
+            {
+                isStar[i] = true;
+                starShares[i] = column.Width.IsStar ? Math.Max(column.Width.Value, 0) : 1;   // Auto behaves as one star until content sizing arrives
+                starTotal += starShares[i];
+            }
+        }
+
+        if (starTotal > 0)
+        {
+            var remaining = Math.Max(0, availableWidth - fixedTotal);
+            for (var i = 0; i < visible.Count; i++)
+            {
+                if (isStar[i])
+                {
+                    widths[i] = Clamp(remaining * (starShares[i] / starTotal), visible[i]);
+                }
+            }
+        }
+
+        List<ColumnSlot> slots = new(visible.Count);
+        var x = 0d;
+        for (var i = 0; i < visible.Count; i++)
+        {
+            slots.Add(new ColumnSlot(visible[i], x, widths[i]));
+            x += widths[i];
+        }
+
+        return slots;
+    }
+
+    /// <summary>The total width a layout occupies.</summary>
+    public static double TotalWidth(IReadOnlyList<ColumnSlot> slots)
+    {
+        if (slots.Count == 0) return 0;
+        var last = slots[slots.Count - 1];
+        return last.X + last.Width;
+    }
+
+    /// <summary>
+    /// The contiguous slot range intersecting the horizontal window
+    /// [<paramref name="offsetX"/>, <paramref name="offsetX"/> + <paramref name="viewportWidth"/>).
+    /// Returns (0, 0) when nothing is visible.
+    /// </summary>
+    public static (int First, int Count) GetVisibleRange(IReadOnlyList<ColumnSlot> slots, double offsetX, double viewportWidth)
+    {
+        if (slots.Count == 0 || viewportWidth <= 0)
+        {
+            return (0, 0);
+        }
+
+        var visibleEnd = offsetX + viewportWidth;
+        var first = -1;
+        var count = 0;
+
+        for (var i = 0; i < slots.Count; i++)
+        {
+            var slot = slots[i];
+            var end = slot.X + slot.Width;
+            if (end <= offsetX) continue;              // entirely left of the window
+            if (slot.X >= visibleEnd) break;           // entirely right of the window
+            if (first < 0) first = i;
+            count++;
+        }
+
+        return first < 0 ? (0, 0) : (first, count);
+    }
+
+    private static double Clamp(double value, Column column)
+    {
+        var min = Math.Max(0, column.MinWidth);
+        var max = Math.Max(min, column.MaxWidth);
+        return Math.Clamp(value, min, max);
+    }
+}

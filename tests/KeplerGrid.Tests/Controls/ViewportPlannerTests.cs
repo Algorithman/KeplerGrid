@@ -1,0 +1,166 @@
+using KeplerGrid.Controls;
+using Xunit;
+
+namespace KeplerGrid.Tests.Controls;
+
+/// <summary>
+/// The recycling decision engine the realisation panel consumes: given the old and new viewport
+/// windows, which containers are carried over, which are realised fresh, and which are released.
+/// Pure logic — no UI — so the Avalonia panel can be thin and the algorithm testable here.
+/// </summary>
+public class ViewportPlannerTests
+{
+    [Fact]
+    public void First_realization_realizes_the_whole_viewport()
+    {
+        var plan = ViewportPlanner.Plan(oldFirst: 0, oldCount: 0, newFirst: 0, newCount: 10, totalCount: 100);
+
+        Assert.Empty(plan.Keep);
+        Assert.Equal(Enumerable.Range(0, 10), plan.Realize);
+        Assert.Empty(plan.Release);
+    }
+
+    [Fact]
+    public void Scrolling_by_one_carries_the_overlap_and_moves_one_container()
+    {
+        var plan = ViewportPlanner.Plan(oldFirst: 0, oldCount: 10, newFirst: 1, newCount: 10, totalCount: 100);
+
+        Assert.Equal(Enumerable.Range(1, 9), plan.Keep);      // containers 1..9 are reused
+        Assert.Equal([10], plan.Realize);                     // exactly one fresh container
+        Assert.Equal([0], plan.Release);
+    }
+
+    [Fact]
+    public void A_page_jump_replaces_everything()
+    {
+        var plan = ViewportPlanner.Plan(oldFirst: 0, oldCount: 10, newFirst: 50, newCount: 10, totalCount: 100);
+
+        Assert.Empty(plan.Keep);
+        Assert.Equal(Enumerable.Range(50, 10), plan.Realize);
+        Assert.Equal(Enumerable.Range(0, 10), plan.Release);
+    }
+
+    [Fact]
+    public void Shrinking_the_viewport_releases_the_excess()
+    {
+        var plan = ViewportPlanner.Plan(oldFirst: 0, oldCount: 10, newFirst: 0, newCount: 4, totalCount: 100);
+
+        Assert.Equal(Enumerable.Range(0, 4), plan.Keep);
+        Assert.Empty(plan.Realize);
+        Assert.Equal(Enumerable.Range(4, 6), plan.Release);
+    }
+
+    [Fact]
+    public void Growing_the_viewport_realizes_more()
+    {
+        var plan = ViewportPlanner.Plan(oldFirst: 0, oldCount: 4, newFirst: 0, newCount: 10, totalCount: 100);
+
+        Assert.Equal(Enumerable.Range(0, 4), plan.Keep);
+        Assert.Equal(Enumerable.Range(4, 6), plan.Realize);
+        Assert.Empty(plan.Release);
+    }
+
+    [Fact]
+    public void A_new_first_beyond_the_data_is_clamped_to_the_last_full_viewport()
+    {
+        var plan = ViewportPlanner.Plan(oldFirst: 0, oldCount: 10, newFirst: 15, newCount: 10, totalCount: 20);
+
+        // Window clamped to 10..19: nothing carries over.
+        Assert.Empty(plan.Keep);
+        Assert.Equal(Enumerable.Range(10, 10), plan.Realize);
+        Assert.Equal(Enumerable.Range(0, 10), plan.Release);
+    }
+
+    [Fact]
+    public void Clamping_keeps_a_partial_last_viewport_when_the_data_does_not_fill_one()
+    {
+        var plan = ViewportPlanner.Plan(oldFirst: 0, oldCount: 10, newFirst: 18, newCount: 10, totalCount: 20);
+
+        Assert.Equal(Enumerable.Range(10, 10), plan.Realize);
+    }
+
+    [Fact]
+    public void An_empty_viewport_releases_everything()
+    {
+        var plan = ViewportPlanner.Plan(oldFirst: 0, oldCount: 10, newFirst: 0, newCount: 0, totalCount: 100);
+
+        Assert.Empty(plan.Keep);
+        Assert.Empty(plan.Realize);
+        Assert.Equal(Enumerable.Range(0, 10), plan.Release);
+    }
+
+    [Fact]
+    public void No_data_at_all_produces_an_empty_plan()
+    {
+        var plan = ViewportPlanner.Plan(oldFirst: 0, oldCount: 0, newFirst: 0, newCount: 10, totalCount: 0);
+
+        Assert.Empty(plan.Keep);
+        Assert.Empty(plan.Realize);
+        Assert.Empty(plan.Release);
+    }
+
+    [Fact]
+    public void The_same_window_produces_a_no_op_plan()
+    {
+        var plan = ViewportPlanner.Plan(oldFirst: 5, oldCount: 10, newFirst: 5, newCount: 10, totalCount: 100);
+
+        Assert.Equal(Enumerable.Range(5, 10), plan.Keep);
+        Assert.Empty(plan.Realize);
+        Assert.Empty(plan.Release);
+    }
+
+    // ---- ComputeWindow -----------------------------------------------------------------------
+
+    [Fact]
+    public void ComputeWindow_starts_at_the_first_row_for_a_zero_offset()
+    {
+        Assert.Equal((0, 5), ViewportPlanner.ComputeWindow(offsetY: 0, viewportHeight: 100, rowHeight: 24, rowCount: 10));
+    }
+
+    [Fact]
+    public void ComputeWindow_moves_in_whole_rows()
+    {
+        Assert.Equal((1, 5), ViewportPlanner.ComputeWindow(24, 100, 24, 10));
+        Assert.Equal((1, 5), ViewportPlanner.ComputeWindow(47.9, 100, 24, 10));   // still inside row 1
+        Assert.Equal((2, 5), ViewportPlanner.ComputeWindow(48, 100, 24, 10));
+    }
+
+    [Fact]
+    public void ComputeWindow_covers_partially_visible_rows()
+    {
+        Assert.Equal((0, 5), ViewportPlanner.ComputeWindow(0, 100, 24, 10));   // ceil(100/24)
+        Assert.Equal((0, 4), ViewportPlanner.ComputeWindow(0, 96, 24, 10));    // exact fit
+    }
+
+    [Fact]
+    public void ComputeWindow_clamps_to_the_last_window()
+    {
+        Assert.Equal((5, 5), ViewportPlanner.ComputeWindow(1_000, 100, 24, 10));
+    }
+
+    [Fact]
+    public void ComputeWindow_keeps_the_first_row_when_the_viewport_exceeds_the_data()
+    {
+        // A 1000px viewport over 5 rows wants 42 rows; the window collapses onto all of them
+        // starting at zero — the same clamp Plan applies, so the two always agree.
+        Assert.Equal((0, 5), ViewportPlanner.ComputeWindow(50, 1_000, 24, 5));
+    }
+
+    [Fact]
+    public void ComputeWindow_is_empty_without_data_or_viewport()
+    {
+        Assert.Equal((0, 0), ViewportPlanner.ComputeWindow(0, 100, 24, 0));
+        Assert.Equal((0, 0), ViewportPlanner.ComputeWindow(0, 0, 24, 10));
+    }
+
+    [Fact]
+    public void ComputeWindow_output_plans_cleanly_against_a_fresh_window()
+    {
+        var (first, count) = ViewportPlanner.ComputeWindow(48, 100, 24, 10);
+        var plan = ViewportPlanner.Plan(oldFirst: 0, oldCount: 0, newFirst: first, newCount: count, totalCount: 10);
+
+        Assert.Equal(Enumerable.Range(2, 5), plan.Realize);
+        Assert.Empty(plan.Keep);
+        Assert.Empty(plan.Release);
+    }
+}

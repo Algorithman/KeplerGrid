@@ -74,5 +74,3 @@ Avalonia ships a basic `DataGrid` and an excellent `TreeDataGrid` — but nothin
 If KeplerGrid saves you time, consider leaving a tip — it directly funds development:
 
 [![Ko-fi](https://img.shields.io/badge/Ko--fi-support%20KeplerGrid-ff5f5f)](https://ko-fi.com/YOUR_KOFI_ID)
-
-*(replace the link with your Ko-fi page, or add a `FUNDING.yml` so GitHub shows a Sponsor button)*

@@ -1,5 +1,6 @@
 using Avalonia.Automation.Peers;
 using Avalonia.Controls.Presenters;
+using Avalonia.Media;
 using KeplerGrid;
 
 namespace KeplerGrid.Controls;
@@ -16,6 +17,12 @@ public class CellContainer : ContentPresenter
 {
     /// <summary>The column this cell currently displays; <see langword="null"/> while pooled.</summary>
     public Column? Column { get; internal set; }
+
+    public CellContainer()
+    {
+        // Hit-testable but invisible: cell presses (selection, M13) must land on the cell.
+        Background = Brushes.Transparent;
+    }
 
     /// <summary>Refreshes the cell content from <paramref name="item"/> through the column's item property.</summary>
     public void UpdateContent(object? item)

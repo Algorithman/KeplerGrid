@@ -4,6 +4,8 @@ using System.Diagnostics.CodeAnalysis;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
+using Avalonia.Layout;
+using Avalonia.Media;
 using KeplerGrid.Data;
 
 namespace KeplerGrid;
@@ -36,6 +38,18 @@ public class Column : AvaloniaObject
 
     public static readonly StyledProperty<IDataTemplate?> CellTemplateProperty =
         AvaloniaProperty.Register<Column, IDataTemplate?>(nameof(CellTemplate));
+
+    public static readonly StyledProperty<TextAlignment> TextAlignmentProperty =
+        AvaloniaProperty.Register<Column, TextAlignment>(nameof(TextAlignment));
+
+    public static readonly StyledProperty<TextTrimming> TextTrimmingProperty =
+        AvaloniaProperty.Register<Column, TextTrimming>(nameof(TextTrimming));
+
+    public static readonly StyledProperty<TextWrapping> TextWrappingProperty =
+        AvaloniaProperty.Register<Column, TextWrapping>(nameof(TextWrapping));
+
+    public static readonly StyledProperty<string?> TooltipProperty =
+        AvaloniaProperty.Register<Column, string?>(nameof(Tooltip));
 
     /// <summary>The name of the item property this column shows. Case-insensitive.</summary>
     public string? FieldName
@@ -80,7 +94,8 @@ public class Column : AvaloniaObject
     /// <summary>
     /// The template cells of this column use to render their value; the template receives the
     /// cell content (the display value — see <see cref="ItemProperty.GetDisplayText"/> semantics)
-    /// as its data context. Without a template, the content's text is shown.
+    /// as its data context. Without a template, the default text template is used, honoring the
+    /// text presentation properties below.
     /// </summary>
     public IDataTemplate? CellTemplate
     {
@@ -88,11 +103,73 @@ public class Column : AvaloniaObject
         set => SetValue(CellTemplateProperty, value);
     }
 
+    /// <summary>The alignment of the default cell text.</summary>
+    public TextAlignment TextAlignment
+    {
+        get => GetValue(TextAlignmentProperty);
+        set => SetValue(TextAlignmentProperty, value);
+    }
+
+    /// <summary>The trimming applied to overflowing default cell text.</summary>
+    public TextTrimming TextTrimming
+    {
+        get => GetValue(TextTrimmingProperty);
+        set => SetValue(TextTrimmingProperty, value);
+    }
+
+    /// <summary>The wrapping applied to overflowing default cell text.</summary>
+    public TextWrapping TextWrapping
+    {
+        get => GetValue(TextWrappingProperty);
+        set => SetValue(TextWrappingProperty, value);
+    }
+
+    /// <summary>The header tooltip.</summary>
+    public string? Tooltip
+    {
+        get => GetValue(TooltipProperty);
+        set => SetValue(TooltipProperty, value);
+    }
+
     /// <summary>
     /// The item property this column resolves to, assigned by the grid. <see langword="null"/>
     /// while unbound or when <see cref="FieldName"/> matches nothing — see <see cref="HasFieldError"/>.
     /// </summary>
     public ItemProperty? ItemProperty { get; internal set; }
+
+    private IDataTemplate? _defaultCellTemplate;
+
+    /// <summary>
+    /// The template cells render their content with: the column's <see cref="CellTemplate"/>, or
+    /// the default text template honoring the text presentation properties. The default is
+    /// rebuilt lazily whenever a presentation property changes; the presenter refreshes the
+    /// realized cells when it does.
+    /// </summary>
+    internal IDataTemplate EffectiveCellTemplate =>
+        CellTemplate ?? (_defaultCellTemplate ??= CreateDefaultCellTemplate());
+
+    private IDataTemplate CreateDefaultCellTemplate() =>
+        new FuncDataTemplate<object>((value, _) => new TextBlock
+        {
+            Text = value?.ToString(),
+            TextAlignment = TextAlignment,
+            TextTrimming = TextTrimming,
+            TextWrapping = TextWrapping,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0),
+        });
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+
+        if (change.Property == TextAlignmentProperty
+            || change.Property == TextTrimmingProperty
+            || change.Property == TextWrappingProperty)
+        {
+            _defaultCellTemplate = null;
+        }
+    }
 
     /// <summary>The column collection this column currently belongs to, if any. Managed by the collection.</summary>
     internal ColumnCollection? Owner { get; set; }

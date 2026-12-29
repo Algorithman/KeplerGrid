@@ -40,7 +40,7 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 
 ## Status
 
-🚧 Early development — the core grid (sorting, grouping, filter row, selection, virtualization) is being built first. See [ROADMAP.md](ROADMAP.md) for the implementation plan.
+🚧 Early development — the core grid (sorting, grouping, filter row, selection, virtualization) is being built first.
 
 ## Getting started
 

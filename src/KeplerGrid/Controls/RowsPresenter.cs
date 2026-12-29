@@ -1,8 +1,5 @@
 using System;
-using System.Collections;
 using System.Collections.Generic;
-using System.Collections.Specialized;
-using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -20,7 +17,7 @@ namespace KeplerGrid.Controls;
 /// (<see cref="ILogicalScrollable"/>), so a <see cref="ScrollViewer"/> moves the window without
 /// ever laying out uncounted rows.
 /// </summary>
-public class RowsPresenter : Panel, ILogicalScrollable
+public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 {
     public static readonly StyledProperty<IRowProvider?> RowProviderProperty =
         AvaloniaProperty.Register<RowsPresenter, IRowProvider?>(nameof(RowProvider));
@@ -28,24 +25,19 @@ public class RowsPresenter : Panel, ILogicalScrollable
     public static readonly StyledProperty<double> RowHeightProperty =
         AvaloniaProperty.Register<RowsPresenter, double>(nameof(RowHeight), defaultValue: 24);
 
-    public static readonly StyledProperty<ColumnCollection?> ColumnsProperty =
-        AvaloniaProperty.Register<RowsPresenter, ColumnCollection?>(nameof(Columns));
-
-    private static readonly IReadOnlyList<ColumnSlot> EmptySlots = Array.Empty<ColumnSlot>();
+    public static readonly StyledProperty<Vector> OffsetProperty =
+        AvaloniaProperty.Register<RowsPresenter, Vector>(nameof(Offset), coerce: CoerceOffset);
 
     private readonly Dictionary<int, RowContainer> _containers = new();
     private readonly Stack<RowContainer> _pool = new();
     private readonly CellPools _cellPools = new();
-    private readonly HashSet<Column> _watchedColumns = new();
     private IReadOnlyList<ColumnSlot> _slots = EmptySlots;
     private (int First, int Count) _columnsWindow;
     private double _columnsWidth;
-    private Vector _offset;
     private Size _viewport;
 
     public RowsPresenter()
     {
-        ClipToBounds = true;
         EffectiveViewportChanged += OnEffectiveViewportChanged;
     }
 
@@ -63,11 +55,11 @@ public class RowsPresenter : Panel, ILogicalScrollable
         set => SetValue(RowHeightProperty, value);
     }
 
-    /// <summary>The columns defining the cell structure of every row, in display order.</summary>
-    public ColumnCollection? Columns
+    /// <summary>The logical scroll offset, clamped to the extent.</summary>
+    public Vector Offset
     {
-        get => GetValue(ColumnsProperty);
-        set => SetValue(ColumnsProperty, value);
+        get => GetValue(OffsetProperty);
+        set => SetValue(OffsetProperty, value);
     }
 
     /// <summary>The first realized row index.</summary>
@@ -96,101 +88,38 @@ public class RowsPresenter : Panel, ILogicalScrollable
         if (change.Property == RowProviderProperty)
         {
             ReleaseAll();
-            InvalidateMeasure();
-            RaiseScrollInvalidated(EventArgs.Empty);
+            InvalidateRows();
         }
         else if (change.Property == RowHeightProperty)
         {
-            InvalidateMeasure();
-            RaiseScrollInvalidated(EventArgs.Empty);
-        }
-        else if (change.Property == ColumnsProperty)
-        {
-            if (change.OldValue is ColumnCollection oldColumns)
-            {
-                oldColumns.CollectionChanged -= OnColumnsChanged;
-            }
-
-            UnwatchColumns();
-
-            if (change.NewValue is ColumnCollection newColumns)
-            {
-                newColumns.CollectionChanged += OnColumnsChanged;
-                WatchColumns(newColumns);
-            }
-
-            InvalidateMeasure();
-            RaiseScrollInvalidated(EventArgs.Empty);
-        }
-    }
-
-    private void OnColumnsChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        switch (e.Action)
-        {
-            case NotifyCollectionChangedAction.Add:
-                WatchColumns(e.NewItems);
-                break;
-            case NotifyCollectionChangedAction.Remove:
-                UnwatchColumns(e.OldItems);
-                break;
-            case NotifyCollectionChangedAction.Replace:
-                UnwatchColumns(e.OldItems);
-                WatchColumns(e.NewItems);
-                break;
-            case NotifyCollectionChangedAction.Reset:
-                UnwatchColumns();
-                WatchColumns(Columns);
-                break;
-        }
-
-        InvalidateRows();
-    }
-
-    private void WatchColumns(IEnumerable? columns)
-    {
-        if (columns is null) return;
-        foreach (var column in columns.OfType<Column>())
-        {
-            if (_watchedColumns.Add(column))
-            {
-                column.PropertyChanged += OnColumnPropertyChanged;
-            }
-        }
-    }
-
-    private void UnwatchColumns(IEnumerable? columns)
-    {
-        if (columns is null) return;
-        foreach (var column in columns.OfType<Column>())
-        {
-            if (_watchedColumns.Remove(column))
-            {
-                column.PropertyChanged -= OnColumnPropertyChanged;
-            }
-        }
-    }
-
-    private void UnwatchColumns()
-    {
-        foreach (var column in _watchedColumns)
-        {
-            column.PropertyChanged -= OnColumnPropertyChanged;
-        }
-
-        _watchedColumns.Clear();
-    }
-
-    private void OnColumnPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
-    {
-        if (e.Property == Column.WidthProperty
-            || e.Property == Column.MinWidthProperty
-            || e.Property == Column.MaxWidthProperty
-            || e.Property == Column.VisibleProperty)
-        {
             InvalidateRows();
         }
-        else if (e.Property == Column.CellTemplateProperty)
+        else if (change.Property == OffsetProperty)
+        {
+            InvalidateMeasure();
+        }
+    }
+
+    private static Vector CoerceOffset(AvaloniaObject sender, Vector value)
+    {
+        var presenter = (RowsPresenter)sender;
+        var extent = presenter.Extent;
+        return new Vector(
+            Math.Clamp(value.X, 0, Math.Max(0, extent.Width - presenter._viewport.Width)),
+            Math.Clamp(value.Y, 0, Math.Max(0, extent.Height - presenter._viewport.Height)));
+    }
+
+    protected override void OnScrollMetricsChanged() => RaiseScrollInvalidated(EventArgs.Empty);
+
+    protected override void OnColumnPresentationChanged(AvaloniaPropertyChangedEventArgs e)
+    {
+        // The template and the text presentation properties all flow through the column's
+        // effective template, which is rebuilt on presentation changes; refreshing re-applies
+        // the new instance to the realized cells.
+        if (e.Property == Column.CellTemplateProperty
+            || e.Property == Column.TextAlignmentProperty
+            || e.Property == Column.TextTrimmingProperty
+            || e.Property == Column.TextWrappingProperty)
         {
             RefreshCellTemplates();
         }
@@ -203,9 +132,9 @@ public class RowsPresenter : Panel, ILogicalScrollable
         {
             foreach (var cell in row.Cells)
             {
-                if (cell.Column is { } column && !ReferenceEquals(cell.ContentTemplate, column.CellTemplate))
+                if (cell.Column is { } column && !ReferenceEquals(cell.ContentTemplate, column.EffectiveCellTemplate))
                 {
-                    cell.ContentTemplate = column.CellTemplate;
+                    cell.ContentTemplate = column.EffectiveCellTemplate;
                 }
             }
         }
@@ -246,10 +175,10 @@ public class RowsPresenter : Panel, ILogicalScrollable
             : EmptySlots;
         var slotsChanged = !ReferenceEquals(slots, _slots);
         _slots = slots;
-        _columnsWindow = ColumnLayout.GetVisibleRange(_slots, _offset.X, viewportWidth);
+        _columnsWindow = ColumnLayout.GetVisibleRange(_slots, Offset.X, viewportWidth);
         _columnsWidth = ColumnLayout.TotalWidth(_slots);
 
-        var (first, count) = ViewportPlanner.ComputeWindow(_offset.Y, viewportHeight, rowHeight, provider.Count);
+        var (first, count) = ViewportPlanner.ComputeWindow(Offset.Y, viewportHeight, rowHeight, provider.Count);
         ExecutePlan(provider, first, count, rowHeight, slotsChanged);
 
         return new Size(_columnsWidth, count * rowHeight);
@@ -359,25 +288,6 @@ public class RowsPresenter : Panel, ILogicalScrollable
 
     public Size Extent => new(_columnsWidth, RowCount * RowHeight);
 
-    public Vector Offset
-    {
-        get => _offset;
-        set
-        {
-            var clamped = new Vector(
-                Math.Clamp(value.X, 0, Math.Max(0, Extent.Width - _viewport.Width)),
-                Math.Clamp(value.Y, 0, Math.Max(0, Extent.Height - _viewport.Height)));
-
-            if (clamped == _offset)
-            {
-                return;
-            }
-
-            _offset = clamped;
-            InvalidateMeasure();
-        }
-    }
-
     public Size Viewport => _viewport;
 
     public bool CanHorizontallyScroll { get; set; }
@@ -408,15 +318,15 @@ public class RowsPresenter : Panel, ILogicalScrollable
         }
 
         var rect = new Rect(topLeft, targetRect.Size);
-        var visibleTop = _offset.Y;
-        var visibleBottom = _offset.Y + _viewport.Height;
+        var visibleTop = Offset.Y;
+        var visibleBottom = Offset.Y + _viewport.Height;
 
         if (rect.Y >= visibleTop && rect.Bottom <= visibleBottom)
         {
             return false;
         }
 
-        Offset = new Vector(_offset.X, rect.Y < visibleTop ? rect.Y : rect.Bottom - _viewport.Height);
+        Offset = new Vector(Offset.X, rect.Y < visibleTop ? rect.Y : rect.Bottom - _viewport.Height);
         return true;
     }
 

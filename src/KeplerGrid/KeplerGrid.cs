@@ -37,13 +37,34 @@ public class KeplerGrid : TemplatedControl
     public static readonly StyledProperty<bool> AutoGenerateColumnsProperty =
         AvaloniaProperty.Register<KeplerGrid, bool>(nameof(AutoGenerateColumns), defaultValue: true);
 
+    public static readonly StyledProperty<bool> ShowColumnManagerProperty =
+        AvaloniaProperty.Register<KeplerGrid, bool>(nameof(ShowColumnManager), defaultValue: false);
+
     static KeplerGrid()
     {
         IControlTemplate template = new FuncControlTemplate<KeplerGrid>((parent, nameScope) =>
         {
-            var presenter = new RowsPresenter();
-            nameScope.Register("PART_RowsPresenter", presenter);
-            return new Border { Child = presenter };
+            var manager = new ColumnManagerPanel();
+            var headers = new HeadersPresenter();
+            var rows = new RowsPresenter();
+            nameScope.Register("PART_ColumnManager", manager);
+            nameScope.Register("PART_HeadersPresenter", headers);
+            nameScope.Register("PART_RowsPresenter", rows);
+
+            manager.Bind(Control.IsVisibleProperty, parent.GetObservable(ShowColumnManagerProperty));
+
+            var layout = new Grid();
+            layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            layout.RowDefinitions.Add(new RowDefinition(GridLength.Star));
+            Grid.SetRow(manager, 0);
+            Grid.SetRow(headers, 1);
+            Grid.SetRow(rows, 2);
+            layout.Children.Add(manager);
+            layout.Children.Add(headers);
+            layout.Children.Add(rows);
+
+            return new Border { Child = layout };
         });
         TemplatedControl.TemplateProperty.OverrideDefaultValue(typeof(KeplerGrid), template);
     }
@@ -52,6 +73,8 @@ public class KeplerGrid : TemplatedControl
     private bool _refreshingColumns;
     private IRowProvider? _provider;
     private RowsPresenter? _rowsPresenter;
+    private HeadersPresenter? _headersPresenter;
+    private ColumnManagerPanel? _columnManager;
 
     public KeplerGrid()
     {
@@ -72,6 +95,13 @@ public class KeplerGrid : TemplatedControl
         set => SetValue(AutoGenerateColumnsProperty, value);
     }
 
+    /// <summary>Whether the column manager row (visibility list and drag-reorder) is available.</summary>
+    public bool ShowColumnManager
+    {
+        get => GetValue(ShowColumnManagerProperty);
+        set => SetValue(ShowColumnManagerProperty, value);
+    }
+
     /// <summary>The visible columns, in display order.</summary>
     public ColumnCollection Columns { get; } = new();
 
@@ -80,6 +110,12 @@ public class KeplerGrid : TemplatedControl
 
     /// <summary>The rows surface realizing the view's rows, once the control template is applied.</summary>
     public RowsPresenter? Rows => _rowsPresenter;
+
+    /// <summary>The header strip above the rows, once the control template is applied.</summary>
+    public HeadersPresenter? Headers => _headersPresenter;
+
+    /// <summary>The column manager row, once the control template is applied. Visible while <see cref="ShowColumnManager"/> is on.</summary>
+    public ColumnManagerPanel? ColumnManager => _columnManager;
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
@@ -99,11 +135,48 @@ public class KeplerGrid : TemplatedControl
     {
         base.OnApplyTemplate(e);
 
+        if (_rowsPresenter is not null)
+        {
+            _rowsPresenter.PropertyChanged -= OnRowsPresenterPropertyChanged;
+        }
+
         _rowsPresenter = e.NameScope.Find<RowsPresenter>("PART_RowsPresenter");
+        _headersPresenter = e.NameScope.Find<HeadersPresenter>("PART_HeadersPresenter");
+        _columnManager = e.NameScope.Find<ColumnManagerPanel>("PART_ColumnManager");
+
         if (_rowsPresenter is not null)
         {
             _rowsPresenter.RowProvider = _provider;
             _rowsPresenter.Columns = Columns;
+            _rowsPresenter.PropertyChanged += OnRowsPresenterPropertyChanged;
+        }
+
+        if (_headersPresenter is not null)
+        {
+            _headersPresenter.Columns = Columns;
+            SyncHeaderOffset();
+        }
+
+        if (_columnManager is not null)
+        {
+            _columnManager.Columns = Columns;
+        }
+    }
+
+    /// <summary>Keeps the header strip's horizontal window aligned with the rows.</summary>
+    private void OnRowsPresenterPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == RowsPresenter.OffsetProperty)
+        {
+            SyncHeaderOffset();
+        }
+    }
+
+    private void SyncHeaderOffset()
+    {
+        if (_headersPresenter is not null && _rowsPresenter is not null)
+        {
+            _headersPresenter.Offset = new Vector(_rowsPresenter.Offset.X, 0);
         }
     }
 

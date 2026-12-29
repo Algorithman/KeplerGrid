@@ -137,7 +137,7 @@ public class ColumnBehaviorTests
         grid.ItemsSource = People();
         Host(grid);
         var row = grid.Rows!.RealizedRows.Single(r => r.Index == 0);
-        Assert.Null(Cell(row, "Name").ContentTemplate);
+        Assert.NotNull(Cell(row, "Name").ContentTemplate);   // the default text template
 
         var template = new FuncDataTemplate<string>((value, _) => new TextBlock { Text = "T:" + value });
         grid.Columns["Name"]!.CellTemplate = template;

@@ -77,7 +77,7 @@ public class RowContainer : Panel
 
             var cell = pools.Get(slot.Column);
             cell.Column = slot.Column;
-            cell.ContentTemplate = slot.Column.CellTemplate;
+            cell.ContentTemplate = slot.Column.EffectiveCellTemplate;
             _cells[slot.Column] = cell;
             Children.Add(cell);
             added++;

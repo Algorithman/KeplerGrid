@@ -1,0 +1,149 @@
+using System.Collections.ObjectModel;
+using System.Linq;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Input;
+using Avalonia.Threading;
+using KeplerGrid;
+using KeplerGrid.Controls;
+using Xunit;
+
+namespace KeplerGrid.Tests.Avalonia;
+
+/// <summary>
+/// Header resize grips: dragging either edge resizes its column through synthetic pointer
+/// input — star widths convert to absolute pixels, Min/MaxWidth clamp the drag, and the
+/// relayout reaches headers and cells.
+/// </summary>
+public class ColumnResizeTests
+{
+    private static ObservableCollection<ControlPerson> People(int count = 3) =>
+        new(Enumerable.Range(1, count).Select(i => new ControlPerson { Id = i, Name = $"Person {i}", Age = 20 + i }));
+
+    private static KeplerGrid GridWithColumns(params Column[] columns)
+    {
+        var grid = new KeplerGrid();
+        foreach (var column in columns)
+        {
+            grid.Columns.Add(column);
+        }
+        return grid;
+    }
+
+    private static Window Host(KeplerGrid grid)
+    {
+        var window = new Window { Width = 400, Height = 120, Content = grid };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        return window;
+    }
+
+    private static CellContainer Cell(RowContainer row, string fieldName) =>
+        row.Cells.Single(c => c.Column!.FieldName == fieldName);
+
+    private static HeaderContainer Header(KeplerGrid grid, string fieldName) =>
+        grid.Headers!.RealizedHeaders.Single(h => h.Column!.FieldName == fieldName);
+
+    private static Point GripPoint(Window window, HeaderContainer header, bool rightEdge)
+    {
+        var x = rightEdge ? header.Bounds.Width - HeaderContainer.GripWidth / 2 : HeaderContainer.GripWidth / 2;
+        return header.TranslatePoint(new Point(x, header.Bounds.Height / 2), window)!.Value;
+    }
+
+    private static Point Drag(Point point, double deltaX) => point + new Point(deltaX, 0);
+
+    [AvaloniaFact]
+    public void Dragging_the_right_grip_resizes_the_column()
+    {
+        var grid = GridWithColumns(new Column { FieldName = "Name" }, new Column { FieldName = "Age" });
+        grid.ItemsSource = People();
+        var window = Host(grid);
+
+        var grip = GripPoint(window, Header(grid, "Name"), rightEdge: true);
+
+        window.MouseDown(grip, MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(Drag(grip, 40), RawInputModifiers.None);
+        window.MouseUp(Drag(grip, 40), MouseButton.Left, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(new GridLength(240), grid.Columns["Name"]!.Width);
+        Assert.True(grid.Columns["Name"]!.Width.IsAbsolute);   // star converted on manual resize
+        Assert.Equal(new GridLength(1, GridUnitType.Star), grid.Columns["Age"]!.Width);   // the sibling keeps its star
+
+        var row = grid.Rows!.RealizedRows.Single(r => r.Index == 0);
+        Assert.Equal(240, Cell(row, "Name").Bounds.Width);
+        Assert.Equal(160, Cell(row, "Age").Bounds.Width);      // the star absorbs the remainder
+        Assert.Equal(240, Header(grid, "Name").Bounds.Width);
+        Assert.Equal(160, Header(grid, "Age").Bounds.Width);
+    }
+
+    [AvaloniaFact]
+    public void Dragging_the_left_grip_drags_the_left_boundary()
+    {
+        var grid = GridWithColumns(new Column { FieldName = "Name" }, new Column { FieldName = "Age" });
+        grid.ItemsSource = People();
+        var window = Host(grid);
+
+        var grip = GripPoint(window, Header(grid, "Age"), rightEdge: false);
+
+        window.MouseDown(grip, MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(Drag(grip, 40), RawInputModifiers.None);
+        window.MouseUp(Drag(grip, 40), MouseButton.Left, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(new GridLength(160), grid.Columns["Age"]!.Width);
+        Assert.Equal(new GridLength(1, GridUnitType.Star), grid.Columns["Name"]!.Width);
+
+        var row = grid.Rows!.RealizedRows.Single(r => r.Index == 0);
+        Assert.Equal(160, Cell(row, "Age").Bounds.Width);
+        Assert.Equal(240, Cell(row, "Name").Bounds.Width);     // the star absorbs the remainder
+    }
+
+    [AvaloniaFact]
+    public void Resizing_clamps_to_the_column_min_and_max_width()
+    {
+        var grid = GridWithColumns(
+            new Column { FieldName = "Name", MaxWidth = 250 },
+            new Column { FieldName = "Age", MinWidth = 150 });
+        grid.ItemsSource = People();
+        var window = Host(grid);
+
+        var ageLeftGrip = GripPoint(window, Header(grid, "Age"), rightEdge: false);
+        window.MouseDown(ageLeftGrip, MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(Drag(ageLeftGrip, 100), RawInputModifiers.None);   // wants Age = 100 < min 150
+        window.MouseUp(Drag(ageLeftGrip, 100), MouseButton.Left, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(new GridLength(150), grid.Columns["Age"]!.Width);      // clamped to the minimum
+        var row = grid.Rows!.RealizedRows.Single(r => r.Index == 0);
+        Assert.Equal(150, Cell(row, "Age").Bounds.Width);
+        Assert.Equal(250, Cell(row, "Name").Bounds.Width);                  // the star absorbs the rest
+
+        var nameRightGrip = GripPoint(window, Header(grid, "Name"), rightEdge: true);
+        window.MouseDown(nameRightGrip, MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(Drag(nameRightGrip, 100), RawInputModifiers.None); // wants Name = 350 > max 250
+        window.MouseUp(Drag(nameRightGrip, 100), MouseButton.Left, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(new GridLength(250), grid.Columns["Name"]!.Width);     // clamped to the maximum
+        Assert.Equal(250, Header(grid, "Name").Bounds.Width);
+    }
+
+    [AvaloniaFact]
+    public void A_press_without_a_drag_leaves_the_width_alone()
+    {
+        var grid = GridWithColumns(new Column { FieldName = "Name" }, new Column { FieldName = "Age" });
+        grid.ItemsSource = People();
+        var window = Host(grid);
+
+        var grip = GripPoint(window, Header(grid, "Name"), rightEdge: true);
+
+        window.MouseDown(grip, MouseButton.Left, RawInputModifiers.None);
+        window.MouseUp(grip, MouseButton.Left, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(new GridLength(1, GridUnitType.Star), grid.Columns["Name"]!.Width);
+    }
+}

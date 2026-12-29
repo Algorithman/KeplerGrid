@@ -226,6 +226,7 @@ public sealed partial class DataGridCollectionView
             _tracker.Reconcile(_items);
         }
 
+        RebuildGroups();
         OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
     }
 

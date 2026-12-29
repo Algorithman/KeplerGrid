@@ -110,6 +110,7 @@ public sealed partial class DataGridCollectionView :
         _items = new List<object>(_allItems);
         ListenToProperties();
         _tracker.Reconcile(_allItems);
+        _ = GroupDescriptions;   // wire the collection before any consumer touches it
         AttachSource();
     }
 
@@ -172,6 +173,7 @@ public sealed partial class DataGridCollectionView :
         ReconcileAdmission();
         _tracker.Reconcile(_allItems);
         ResetDistinctValues();
+        RebuildGroups();
         OnCountChanged();
         OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
     }
@@ -289,6 +291,7 @@ public sealed partial class DataGridCollectionView :
                     {
                         _items.Insert(e.NewStartingIndex + e.NewItems!.IndexOf(newItem), newItem);
                         Track(newItem);
+                        GroupsAdd(newItem);
                         OnCountChanged();
                         OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, newItem, e.NewStartingIndex + e.NewItems!.IndexOf(newItem)));
                     }
@@ -296,6 +299,7 @@ public sealed partial class DataGridCollectionView :
                     {
                         TryAdmit(newItem);
                     }
+                    GroupsAdd(newItem);
                 }
 
                 break;
@@ -312,6 +316,7 @@ public sealed partial class DataGridCollectionView :
                         if (index >= 0)
                         {
                             _items.RemoveAt(index);
+                            GroupsRemove(oldItem);
                             OnCountChanged();
                             OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, oldItem, index));
                         }
@@ -336,9 +341,11 @@ public sealed partial class DataGridCollectionView :
                         var oldItem = _items[e.NewStartingIndex + i];
                         var newItem = e.NewItems[i]!;
                         Untrack(oldItem);
+                        GroupsRemove(oldItem);
                         _allItems[e.NewStartingIndex + i] = newItem;
                         _items[e.NewStartingIndex + i] = newItem;
                         Track(newItem);
+                        GroupsAdd(newItem);
                     }
 
                     OnCollectionChanged(e);
@@ -372,6 +379,7 @@ public sealed partial class DataGridCollectionView :
                     ReconcileAdmission();
                     _tracker.Reconcile(_allItems);
                     ResetDistinctValues();
+                    RebuildGroups();
                     OnCountChanged();
                     OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
                 }
@@ -406,6 +414,7 @@ public sealed partial class DataGridCollectionView :
         ReconcileAdmission();
         _tracker.Reconcile(_allItems);
         ResetDistinctValues();
+        RebuildGroups();
     }
 
     private void OnTrackedItemPropertyChanged(ItemPropertyChangedEventArgs e)
@@ -426,15 +435,18 @@ public sealed partial class DataGridCollectionView :
                 {
                     var at = _items.IndexOf(e.Item);
                     _items.RemoveAt(at);
+                    GroupsRemove(e.Item);
                     OnCountChanged();
                     OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, e.Item, at));
                 }
                 else
                 {
                     InsertInSourceOrder(e.Item);
+                    GroupsAdd(e.Item);
                 }
 
                 TrackDistinctPropertyChange(e.Item, e.PropertyName);
+                GroupsItemChanged(e.Item, e.PropertyName);
                 return;
             }
         }
@@ -458,6 +470,8 @@ public sealed partial class DataGridCollectionView :
                 return;
             }
         }
+
+        GroupsItemChanged(e.Item, e.PropertyName);
 
         // Relay to CollectionChanged-only consumers as a Replace at the item's position, so a
         // plain rebinder re-reads the row. Only properties the view knows about are relayed.

@@ -107,6 +107,54 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
     internal SelectionMode SelectionMode { get; set; } = SelectionMode.Extended;
 
+    /// <summary>
+    /// The hit-test column sentinel for presses on the row-selector pane — a selector press
+    /// targets the row dimension regardless of the selection unit.
+    /// </summary>
+    internal const int SelectorColumn = -2;
+
+    /// <summary>The row-selector pane's width; 0 hides it. Pushed by the grid.</summary>
+    internal double RowSelectorWidth
+    {
+        get;
+        set
+        {
+            if (field == value)
+            {
+                return;
+            }
+
+            field = value;
+            foreach (var row in _containers.Values)
+            {
+                row.SelectorWidth = value;
+            }
+
+            InvalidateRows();
+        }
+    }
+
+    /// <summary>
+    /// When set, the selection and currency visuals are not painted (the grid drives this from
+    /// <c>HideSelection</c> while it does not own keyboard focus); the state behind them is
+    /// untouched and re-stamps when the flag clears.
+    /// </summary>
+    internal bool SelectionSuppressed { get; set; }
+
+    /// <summary>The grid's current row/column (columns collection index; -1 when the currency carries no column); pushed by the grid.</summary>
+    internal (int Row, int Column)? Current
+    {
+        get;
+        set
+        {
+            field = value;
+            RefreshCurrentVisuals();
+        }
+    }
+
+    /// <summary>Raised with the row/column a pointer gesture landed on, so the grid can move its currency.</summary>
+    internal event Action<int, int>? Navigated;
+
     /// <summary>The rows the rubber-band auto-scrolls by per tick at the viewport edges.</summary>
     private const double AutoScrollRowsPerTick = 2;
 
@@ -214,6 +262,12 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
             // A plain click replaces the selection in both modes.
             ApplyClick(hit ?? anchor);
         }
+
+        // The grid moves its currency to where the gesture landed.
+        if (hit is { } navigated)
+        {
+            Navigated?.Invoke(navigated.Row, navigated.Column);
+        }
     }
 
     /// <summary>Shift extends from the selection anchor, Ctrl toggles (and moves the anchor); anything else replaces.</summary>
@@ -221,6 +275,27 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     {
         var extended = SelectionMode == SelectionMode.Extended;
         var reason = SelectionReason.PointerClick;
+
+        // A selector press operates on the row dimension in both units.
+        if (anchor.Column == SelectorColumn || target.Column == SelectorColumn)
+        {
+            if (extended && (modifiers & KeyModifiers.Shift) != 0)
+            {
+                var from = _selectionAnchor?.Row ?? anchor.Row;
+                Selection!.ReplaceRows(new IndexRange(Math.Min(from, target.Row), Math.Max(from, target.Row)), reason);
+            }
+            else if (extended && (modifiers & KeyModifiers.Control) != 0)
+            {
+                Selection!.ToggleRow(target.Row, reason);
+                _selectionAnchor = target;
+            }
+            else
+            {
+                Selection!.ReplaceRows(target.Row, reason);
+            }
+
+            return;
+        }
 
         if (SelectionUnit == SelectionUnit.Row)
         {
@@ -274,7 +349,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         StopAutoScroll();
     }
 
-    /// <summary>The row/column under a presenter-local point; the row must exist, the column only when over a slot.</summary>
+    /// <summary>The row/column under a presenter-local point; the row must exist, the column only when over a slot. Presses on the row-selector pane report the <see cref="SelectorColumn"/> sentinel.</summary>
     private (int Row, int Column)? HitTest(Point position)
     {
         if (RowHeight <= 0 || position.Y < 0)
@@ -288,8 +363,8 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
             return null;
         }
 
-        var column = ColumnAt(position.X);
-        return (row, column ?? -1);
+        var column = position.X < RowSelectorWidth ? SelectorColumn : ColumnAt(position.X) ?? -1;
+        return (row, column);
     }
 
     /// <summary>The column collection index of the slot under logical <paramref name="x"/>, or <see langword="null"/>.</summary>
@@ -309,7 +384,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
     private void ApplyClick((int Row, int Column) hit)
     {
-        if (SelectionUnit == SelectionUnit.Row)
+        if (SelectionUnit == SelectionUnit.Row || hit.Column == SelectorColumn)
         {
             Selection!.ReplaceRows(hit.Row, SelectionReason.PointerClick);
         }
@@ -321,7 +396,9 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
     private void ExtendRubberBand((int Row, int Column) anchor, (int Row, int Column) target)
     {
-        if (SelectionUnit == SelectionUnit.Row)
+        if (SelectionUnit == SelectionUnit.Row
+            || anchor.Column == SelectorColumn
+            || target.Column == SelectorColumn)
         {
             Selection!.ReplaceRows(
                 new IndexRange(Math.Min(anchor.Row, target.Row), Math.Max(anchor.Row, target.Row)),
@@ -414,7 +491,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     {
         if (SelectionUnit == SelectionUnit.Row)
         {
-            row.IsSelected = selection.IsRowSelected(row.Index);
+            row.IsSelected = !SelectionSuppressed && selection.IsRowSelected(row.Index);
             return;
         }
 
@@ -427,8 +504,30 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
         foreach (var cell in row.Cells)
         {
-            cell.IsSelected = cell.Column is { } column
+            cell.IsSelected = !SelectionSuppressed
+                && cell.Column is { } column
                 && selection.IsCellSelected(row.Index, columns.IndexOf(column));
+        }
+    }
+
+    /// <summary>Re-stamps the realized rows'/cells' current flag; suppressed together with the selection visuals.</summary>
+    internal void RefreshCurrentVisuals()
+    {
+        var current = SelectionSuppressed ? null : Current;
+        var columns = Columns;
+        foreach (var row in _containers.Values)
+        {
+            var isCurrentRow = current is { } c && c.Row == row.Index;
+            row.IsCurrent = isCurrentRow;
+            var currentColumn = current is { Row: var r, Column: var col } && col >= 0 && col == r ? col : -1;
+            foreach (var cell in row.Cells)
+            {
+                cell.IsCurrent = isCurrentRow
+                    && currentColumn >= 0
+                    && cell.Column is { } column
+                    && columns is not null
+                    && columns.IndexOf(column) == currentColumn;
+            }
         }
     }
 
@@ -572,6 +671,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
             }
 
             container.Index = index;
+            container.SelectorWidth = RowSelectorWidth;
             container.Item = provider.GetItem(index);
             container.UpdateCells(slots, _visibleIndexes, _fixedCount, _fixedWidth, Offset.X, _cellPools);
             provider.BindRow(container, index);
@@ -608,8 +708,9 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
         FirstIndex = first;
 
-        // Fresh containers start without state; stamp the selection on whatever is realized.
+        // Fresh containers start without state; stamp the selection and currency on whatever is realized.
         RefreshSelectionVisuals();
+        RefreshCurrentVisuals();
     }
 
     private void ReleaseAll()
@@ -631,6 +732,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         container.Item = null;
         container.Index = -1;
         container.IsSelected = false;
+        container.IsCurrent = false;
     }
 
     private void OnEffectiveViewportChanged(object? sender, EffectiveViewportChangedEventArgs e)
@@ -663,6 +765,77 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     public event EventHandler? ScrollInvalidated;
 
     public void RaiseScrollInvalidated(EventArgs e) => ScrollInvalidated?.Invoke(this, e);
+
+    /// <summary>
+    /// Scrolls a row (and optionally a column, a columns-collection index) into the viewport;
+    /// the fixed region is always visible, so only scroll-region columns move the offset.
+    /// A no-op when the surface has no viewport yet.
+    /// </summary>
+    internal void BringIntoView(int rowIndex, int? columnIndex)
+    {
+        if (_viewport.Height <= 0 || RowHeight <= 0 || RowCount == 0)
+        {
+            return;
+        }
+
+        rowIndex = Math.Clamp(rowIndex, 0, RowCount - 1);
+        var x = Offset.X;
+        var y = Offset.Y;
+        var top = rowIndex * RowHeight;
+        var bottom = top + RowHeight;
+        if (top < y)
+        {
+            y = top;
+        }
+        else if (bottom > y + _viewport.Height)
+        {
+            y = bottom - _viewport.Height;
+        }
+
+        if (columnIndex is { } column && _viewport.Width > 0)
+        {
+            var slotIndex = SlotIndexOfColumn(column);
+            if (slotIndex >= _fixedCount)
+            {
+                var slot = _slots[slotIndex];
+                var windowStart = x;
+                var windowEnd = x + Math.Max(0, _viewport.Width - _fixedWidth);
+                if (slot.X < windowStart)
+                {
+                    x = slot.X;
+                }
+                else if (slot.X + slot.Width > windowEnd)
+                {
+                    x = slot.X + slot.Width - (windowEnd - windowStart);
+                }
+            }
+        }
+
+        if (x != Offset.X || y != Offset.Y)
+        {
+            Offset = new Vector(x, y);   // the coercion clamps both axes
+        }
+    }
+
+    /// <summary>The slot index of the column at <paramref name="columnIndex"/> (columns-collection position), or -1.</summary>
+    private int SlotIndexOfColumn(int columnIndex)
+    {
+        if (Columns is null || columnIndex < 0 || columnIndex >= Columns.Count)
+        {
+            return -1;
+        }
+
+        var column = Columns[columnIndex];
+        for (var i = 0; i < _slots.Count; i++)
+        {
+            if (ReferenceEquals(_slots[i].Column, column))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
 
     public bool BringIntoView(Control target, Rect targetRect)
     {

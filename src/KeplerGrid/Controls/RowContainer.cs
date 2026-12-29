@@ -50,6 +50,14 @@ public class RowContainer : Panel
     /// <summary>The selected-row backdrop painted behind the cells until the theme styles it (M17).</summary>
     private static readonly IBrush SelectionBrush = new SolidColorBrush(Color.FromArgb(0x26, 0x00, 0x6C, 0xE0));
 
+    private readonly Border _selectorPane = new() { Background = Brushes.Transparent, Width = 0, ClipToBounds = true };
+    private readonly TextBlock _selectorGlyph = new()
+    {
+        Text = "▶",
+        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+        IsVisible = false,
+    };
     private readonly CellRegionPanel _fixedCells = new();
     private readonly CellRegionPanel _scrollCells = new();
     private readonly Dictionary<Column, CellContainer> _cells = new();
@@ -78,6 +86,36 @@ public class RowContainer : Panel
         }
     }
 
+    /// <summary>Whether the row is the grid's current row; the selector pane shows the marker. The presenter drives it.</summary>
+    public bool IsCurrent
+    {
+        get;
+        internal set
+        {
+            if (field == value)
+            {
+                return;
+            }
+
+            field = value;
+            _selectorGlyph.IsVisible = value;
+        }
+    }
+
+    /// <summary>The row-selector pane's width; 0 hides it. Managed by the presenter.</summary>
+    internal double SelectorWidth
+    {
+        get => _selectorPane.Width;
+        set
+        {
+            if (_selectorPane.Width != value)
+            {
+                _selectorPane.Width = value;
+                InvalidateMeasure();
+            }
+        }
+    }
+
     /// <summary>The currently realized cells of this row, fixed and scroll regions combined.</summary>
     public IReadOnlyList<CellContainer> Cells =>
         _fixedCells.Children.OfType<CellContainer>().Concat(_scrollCells.Children.OfType<CellContainer>()).ToList();
@@ -88,6 +126,8 @@ public class RowContainer : Panel
         // scroll transform and must not clip its own overflowing cells.
         _fixedCells.ClipToBounds = true;
         _scrollCells.ClipToBounds = true;
+        _selectorPane.Child = _selectorGlyph;
+        Children.Add(_selectorPane);
         Children.Add(_fixedCells);
         Children.Add(_scrollCells);
     }
@@ -189,18 +229,22 @@ public class RowContainer : Panel
 
     protected override Size MeasureOverride(Size availableSize)
     {
+        var selectorWidth = _selectorPane.Width;
+        _selectorPane.Measure(new Size(selectorWidth, availableSize.Height));
         _fixedCells.Measure(availableSize);
         _scrollCells.Measure(availableSize);
         return new Size(
-            _fixedWidth + _scrollCells.DesiredSize.Width,
+            selectorWidth + _fixedWidth + _scrollCells.DesiredSize.Width,
             Math.Max(_fixedCells.DesiredSize.Height, _scrollCells.DesiredSize.Height));
     }
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        var scrollWidth = Math.Max(0, finalSize.Width - _fixedWidth);
-        _fixedCells.Arrange(new Rect(0, 0, _fixedWidth, finalSize.Height));
-        _scrollCells.Arrange(new Rect(_fixedWidth, 0, scrollWidth, finalSize.Height));
+        var selectorWidth = _selectorPane.Width;
+        var scrollWidth = Math.Max(0, finalSize.Width - selectorWidth - _fixedWidth);
+        _selectorPane.Arrange(new Rect(0, 0, selectorWidth, finalSize.Height));
+        _fixedCells.Arrange(new Rect(selectorWidth, 0, _fixedWidth, finalSize.Height));
+        _scrollCells.Arrange(new Rect(selectorWidth + _fixedWidth, 0, scrollWidth, finalSize.Height));
 
         return finalSize;
     }

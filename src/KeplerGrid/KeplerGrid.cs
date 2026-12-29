@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Specialized;
+using System.Linq;
 using Avalonia;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
@@ -57,6 +58,30 @@ public class KeplerGrid : TemplatedControl
     public static readonly StyledProperty<IEnumerable?> SelectedItemsSourceProperty =
         AvaloniaProperty.Register<KeplerGrid, IEnumerable?>(nameof(SelectedItemsSource));
 
+    public static readonly StyledProperty<NavigationBehavior> NavigationBehaviorProperty =
+        AvaloniaProperty.Register<KeplerGrid, NavigationBehavior>(nameof(NavigationBehavior), defaultValue: NavigationBehavior.RowOnly);
+
+    public static readonly StyledProperty<AutoScrollCurrentItemTriggers> AutoScrollCurrentItemProperty =
+        AvaloniaProperty.Register<KeplerGrid, AutoScrollCurrentItemTriggers>(nameof(AutoScrollCurrentItem), defaultValue: AutoScrollCurrentItemTriggers.All);
+
+    public static readonly StyledProperty<object?> CurrentItemProperty =
+        AvaloniaProperty.Register<KeplerGrid, object?>(nameof(CurrentItem));
+
+    public static readonly StyledProperty<Column?> CurrentColumnProperty =
+        AvaloniaProperty.Register<KeplerGrid, Column?>(nameof(CurrentColumn));
+
+    public static readonly StyledProperty<bool> ShowRowSelectorProperty =
+        AvaloniaProperty.Register<KeplerGrid, bool>(nameof(ShowRowSelector));
+
+    public static readonly StyledProperty<bool> HideSelectionProperty =
+        AvaloniaProperty.Register<KeplerGrid, bool>(nameof(HideSelection));
+
+    public static readonly StyledProperty<bool> SynchronizeSelectionWithCurrentProperty =
+        AvaloniaProperty.Register<KeplerGrid, bool>(nameof(SynchronizeSelectionWithCurrent), defaultValue: true);
+
+    public static readonly StyledProperty<bool> PreserveExtendedSelectionProperty =
+        AvaloniaProperty.Register<KeplerGrid, bool>(nameof(PreserveExtendedSelection), defaultValue: true);
+
     static KeplerGrid()
     {
         IControlTemplate template = new FuncControlTemplate<KeplerGrid>((parent, nameScope) =>
@@ -100,12 +125,19 @@ public class KeplerGrid : TemplatedControl
     /// <summary>Vertical rows per wheel notch.</summary>
     private const double RowsPerWheelStep = 3;
 
+    /// <summary>The row-selector pane's width while <see cref="ShowRowSelector"/> is on.</summary>
+    private const double RowSelectorWidth = 24;
+
     private DataGridCollectionView _view = new(null);
     private DataGridCollectionView? _sortHookedView;
     private readonly SelectionModel _selection = new();
     private readonly SelectedItemList _selectedItems;
     private bool _adoptingSelectedItemsSource;
     private bool _refreshingColumns;
+    private int _currentIndex = -1;
+    private object? _currentItem;
+    private bool _movingCurrency;
+    private (int Row, int Column)? _navigationAnchor;   // where Shift+arrow extends from
     private IRowProvider? _provider;
     private RowsPresenter? _rowsPresenter;
     private HeadersPresenter? _headersPresenter;
@@ -116,9 +148,11 @@ public class KeplerGrid : TemplatedControl
     {
         _selectedItems = new SelectedItemList(this);
         Focusable = true;
-        Columns.CollectionChanged += (_, _) => RefreshColumns();
+        Columns.CollectionChanged += OnColumnsChanged;
         HookSortNotifications(_view);
         _view.CollectionChanged += OnViewItemsChanged;
+        GotFocus += (_, _) => UpdateSelectionSuppression();
+        LostFocus += (_, _) => UpdateSelectionSuppression();
 
         _selection.SelectionChanging += (_, e) => SelectionChanging?.Invoke(this, e);
         _selection.SelectionChanged += (_, e) =>
@@ -162,6 +196,37 @@ public class KeplerGrid : TemplatedControl
     {
         get => GetValue(ShowSortIndexProperty);
         set => SetValue(ShowSortIndexProperty, value);
+    }
+
+    /// <summary>Whether a narrow row-selector pane sits left of the rows (the current-row marker; clicking it selects the row).</summary>
+    public bool ShowRowSelector
+    {
+        get => GetValue(ShowRowSelectorProperty);
+        set => SetValue(ShowRowSelectorProperty, value);
+    }
+
+    /// <summary>Whether the selection and currency visuals are blanked while the grid does not own keyboard focus.</summary>
+    public bool HideSelection
+    {
+        get => GetValue(HideSelectionProperty);
+        set => SetValue(HideSelectionProperty, value);
+    }
+
+    /// <summary>Whether moving the currency with the keyboard moves the selection with it.</summary>
+    public bool SynchronizeSelectionWithCurrent
+    {
+        get => GetValue(SynchronizeSelectionWithCurrentProperty);
+        set => SetValue(SynchronizeSelectionWithCurrentProperty, value);
+    }
+
+    /// <summary>
+    /// Whether an existing multi-row/cell selection survives plain keyboard navigation (the
+    /// currency moves through it); off, every plain move collapses the selection onto the target.
+    /// </summary>
+    public bool PreserveExtendedSelection
+    {
+        get => GetValue(PreserveExtendedSelectionProperty);
+        set => SetValue(PreserveExtendedSelectionProperty, value);
     }
 
     /// <summary>What a click selects: whole rows or individual cells.</summary>
@@ -309,6 +374,259 @@ public class KeplerGrid : TemplatedControl
         return index;
     }
 
+    // ---- Currency & navigation ---------------------------------------------------------------
+
+    /// <summary>What the keyboard moves: nothing, whole rows, single cells, or both.</summary>
+    public NavigationBehavior NavigationBehavior
+    {
+        get => GetValue(NavigationBehaviorProperty);
+        set => SetValue(NavigationBehaviorProperty, value);
+    }
+
+    /// <summary>What makes the grid scroll the current item into view.</summary>
+    public AutoScrollCurrentItemTriggers AutoScrollCurrentItem
+    {
+        get => GetValue(AutoScrollCurrentItemProperty);
+        set => SetValue(AutoScrollCurrentItemProperty, value);
+    }
+
+    /// <summary>
+    /// The item the grid's currency is on; <see langword="null"/> when the currency is unset or
+    /// the view is empty. Setting an item of the view moves the currency to it (cancelable
+    /// through <see cref="CurrentChanging"/>); null clears it.
+    /// </summary>
+    public object? CurrentItem
+    {
+        get => _currentItem;
+        set
+        {
+            if (value is null)
+            {
+                MoveCurrent(-1, -1, SelectionReason.Programmatic);
+                return;
+            }
+
+            var index = _view.IndexOf(value);
+            if (index < 0)
+            {
+                throw new ArgumentException("The item is not part of the view.", nameof(value));
+            }
+
+            MoveCurrent(index, CurrentColumnIndex, SelectionReason.Programmatic);
+        }
+    }
+
+    /// <summary>The column the grid's currency carries, or <see langword="null"/> for row-only currency.</summary>
+    public Column? CurrentColumn
+    {
+        get => GetValue(CurrentColumnProperty);
+        set => SetValue(CurrentColumnProperty, value);
+    }
+
+    /// <summary>The current column's position in the columns collection, or -1 for row-only currency.</summary>
+    public int CurrentColumnIndex => CurrentColumn is { } column ? Columns.IndexOf(column) : -1;
+
+    /// <summary>The current column's field name, or <see langword="null"/> for row-only currency.</summary>
+    public string? CurrentColumnFieldName => CurrentColumn?.FieldName;
+
+    /// <summary>Raised before the currency moves; cancel to keep it.</summary>
+    public event EventHandler<CurrentChangingEventArgs>? CurrentChanging;
+
+    /// <summary>Raised after the currency moved.</summary>
+    public event EventHandler<CurrentChangedEventArgs>? CurrentChanged;
+
+    /// <summary>Moves the currency to <paramref name="item"/>; an item outside the view is ignored, null clears it.</summary>
+    public void MoveCurrentTo(object? item)
+    {
+        if (item is null)
+        {
+            MoveCurrent(-1, -1, SelectionReason.Programmatic);
+            return;
+        }
+
+        var index = _view.IndexOf(item);
+        if (index >= 0)
+        {
+            MoveCurrent(index, CurrentColumnIndex, SelectionReason.Programmatic);
+        }
+    }
+
+    /// <summary>Moves the currency to a row (and optionally a column) index; both are clamped into the view.</summary>
+    public void MoveCurrentToIndex(int row, int column = -1) => MoveCurrent(row, column, SelectionReason.Programmatic);
+
+    /// <summary>Scrolls the row of <paramref name="item"/> into the viewport (and the current column with it).</summary>
+    public void BringItemIntoView(object item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        var index = _view.IndexOf(item);
+        if (index >= 0)
+        {
+            _rowsPresenter?.BringIntoView(index, CurrentColumnIndex >= 0 ? CurrentColumnIndex : null);
+        }
+    }
+
+    /// <summary>
+    /// The one currency mutation: validates and clamps the target, runs the cancelable
+    /// <see cref="CurrentChanging"/> gate, applies and raises <see cref="CurrentChanged"/>, then
+    /// updates the visuals and the auto-scroll. Selection is not touched — callers that
+    /// synchronize it (the keyboard) do so after the move succeeded. Returns
+    /// <see langword="false"/> when <see cref="CurrentChanging"/> canceled the move.
+    /// </summary>
+    private bool MoveCurrent(int row, int column, SelectionReason reason)
+    {
+        if (_view.Count == 0)
+        {
+            row = -1;
+            column = -1;
+        }
+        else if (row >= 0)
+        {
+            row = Math.Clamp(row, 0, _view.Count - 1);
+        }
+
+        if (row < 0 || Columns.Count == 0)
+        {
+            column = -1;
+        }
+        else
+        {
+            column = Math.Clamp(column, -1, Columns.Count - 1);
+        }
+
+        if (row == _currentIndex && column == CurrentColumnIndex)
+        {
+            return true;
+        }
+
+        var newItem = row >= 0 && row < _view.Count ? _view[row] : null;
+        var changing = new CurrentChangingEventArgs(_currentItem, newItem, reason);
+        CurrentChanging?.Invoke(this, changing);
+        if (changing.Cancel)
+        {
+            return false;
+        }
+
+        _currentIndex = row;
+        _currentItem = newItem;
+        var newColumn = column >= 0 && column < Columns.Count ? Columns[column] : null;
+        _movingCurrency = true;
+        try
+        {
+            SetCurrentValue(CurrentItemProperty, newItem);
+            SetCurrentValue(CurrentColumnProperty, newColumn);
+        }
+        finally
+        {
+            _movingCurrency = false;
+        }
+
+        if (_rowsPresenter is not null)
+        {
+            _rowsPresenter.Current = row >= 0 ? (row, column) : null;
+        }
+
+        CurrentChanged?.Invoke(this, new CurrentChangedEventArgs(newItem, reason));
+        if ((AutoScrollCurrentItem & AutoScrollCurrentItemTriggers.CurrentChanged) != 0)
+        {
+            BringCurrentIntoView();
+        }
+
+        return true;
+    }
+
+    /// <summary>Silently re-indexes the currency after a view mutation (structural shifts raise no events).</summary>
+    private void SetCurrentIndexSilently(int index)
+    {
+        _currentIndex = index;
+        _currentItem = index >= 0 && index < _view.Count ? _view[index] : null;
+        _movingCurrency = true;
+        try
+        {
+            SetCurrentValue(CurrentItemProperty, _currentItem);
+        }
+        finally
+        {
+            _movingCurrency = false;
+        }
+
+        if (_rowsPresenter is not null)
+        {
+            _rowsPresenter.Current = index >= 0 ? (index, CurrentColumnIndex) : null;
+        }
+    }
+
+    /// <summary>Shifts the currency down after items were inserted above it.</summary>
+    private void ShiftCurrentAfterInsert(int index, int count)
+    {
+        if (_currentIndex >= index)
+        {
+            SetCurrentIndexSilently(_currentIndex + count);
+        }
+    }
+
+    /// <summary>
+    /// Shifts the currency up after items above it were removed; when the current item itself
+    /// was removed, the currency moves to the item that took its place (clamped into the view).
+    /// </summary>
+    private void ShiftCurrentAfterRemove(int index, int count)
+    {
+        if (_currentIndex >= index + count)
+        {
+            SetCurrentIndexSilently(_currentIndex - count);
+        }
+        else if (_currentIndex >= index)
+        {
+            SetCurrentIndexSilently(Math.Min(index - 1, _view.Count - 1));
+        }
+    }
+
+    /// <summary>Re-resolves the currency by item identity after a view reset (a sort or filter remap).</summary>
+    private void RemapCurrencyByItem()
+    {
+        if (_currentItem is null)
+        {
+            return;
+        }
+
+        SetCurrentIndexSilently(_view.IndexOf(_currentItem));
+    }
+
+    private void BringCurrentIntoView()
+    {
+        if (_currentIndex < 0 || _rowsPresenter is null)
+        {
+            return;
+        }
+
+        var column = CurrentColumnIndex;
+        _rowsPresenter.BringIntoView(
+            _currentIndex,
+            NavigationBehavior == NavigationBehavior.RowOnly || column < 0 ? null : column);
+    }
+
+    /// <summary>
+    /// Selection flags that react to keyboard focus: <see cref="HideSelection"/> blanks the
+    /// visuals while the grid does not own focus, and the <see cref="AutoScrollCurrentItem"/>
+    /// focus trigger scrolls the current item in.
+    /// </summary>
+    private void UpdateSelectionSuppression()
+    {
+        if (_rowsPresenter is null)
+        {
+            return;
+        }
+
+        _rowsPresenter.SelectionSuppressed = HideSelection && !IsKeyboardFocusWithin;
+        _rowsPresenter.RefreshSelectionVisuals();
+        _rowsPresenter.RefreshCurrentVisuals();
+        if ((AutoScrollCurrentItem & AutoScrollCurrentItemTriggers.FocusChanged) != 0
+            && !_rowsPresenter.SelectionSuppressed
+            && IsKeyboardFocusWithin)
+        {
+            BringCurrentIntoView();
+        }
+    }
+
     /// <summary>Refreshes the projections of the selection: the items list, the rows/cells visuals and the source mirror.</summary>
     private void SyncSelectionProjections()
     {
@@ -394,9 +712,37 @@ public class KeplerGrid : TemplatedControl
         {
             _rowsPresenter.SelectionMode = SelectionMode;
         }
+        else if (change.Property == CurrentItemProperty && !_movingCurrency)
+        {
+            // A binding pushed a new current item: route it through the cancelable move.
+            if (change.NewValue is null)
+            {
+                MoveCurrent(-1, -1, SelectionReason.Programmatic);
+            }
+            else if (_view.IndexOf(change.NewValue) is >= 0 and var index)
+            {
+                MoveCurrent(index, CurrentColumnIndex, SelectionReason.Programmatic);
+            }
+        }
+        else if (change.Property == CurrentColumnProperty && !_movingCurrency)
+        {
+            var column = change.NewValue as Column;
+            if (column is null || Columns.Contains(column))
+            {
+                MoveCurrent(_currentIndex, column is null ? -1 : Columns.IndexOf(column), SelectionReason.Programmatic);
+            }
+        }
+        else if (change.Property == ShowRowSelectorProperty && _rowsPresenter is not null)
+        {
+            _rowsPresenter.RowSelectorWidth = ShowRowSelector ? RowSelectorWidth : 0;
+        }
+        else if (change.Property == HideSelectionProperty)
+        {
+            UpdateSelectionSuppression();
+        }
     }
 
-    /// <summary>Ctrl+A selects everything; the rest of the keyboard comes with currency (navigation).</summary>
+    /// <summary>Ctrl+A selects everything; the navigation keys move the currency (see <see cref="HandleNavigationKey"/>).</summary>
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
@@ -405,6 +751,212 @@ public class KeplerGrid : TemplatedControl
         {
             SelectAll();
             e.Handled = true;
+            return;
+        }
+
+        if (HandleNavigationKey(e.Key, e.KeyModifiers))
+        {
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>
+    /// The navigation keys: arrows and Tab move the currency per <see cref="NavigationBehavior"/>,
+    /// PageUp/PageDown page over rows, Home/End jump to the ends, Space toggles the current
+    /// row/cell. Shift extends the selection from the navigation anchor; Ctrl moves the currency
+    /// without touching the selection; a plain move replaces the selection with the target unless
+    /// an extended selection is preserved.
+    /// </summary>
+    private bool HandleNavigationKey(Key key, KeyModifiers modifiers)
+    {
+        var behavior = NavigationBehavior;
+        if (behavior == NavigationBehavior.None || _view.Count == 0 || Columns.Count == 0)
+        {
+            return false;
+        }
+
+        if (key == Key.Space)
+        {
+            ToggleCurrent();
+            return true;
+        }
+
+        if (behavior == NavigationBehavior.RowOnly && key is Key.Left or Key.Right or Key.Tab)
+        {
+            return false;
+        }
+
+        // With no currency yet, the first key places it on the starting position (the
+        // selection's first row, else the top-left) instead of moving off it.
+        var hadCurrent = _currentIndex >= 0;
+        var row = hadCurrent ? _currentIndex : InitialCurrentRow();
+        var column = CurrentColumnIndex >= 0 ? CurrentColumnIndex : 0;
+        var columnCount = Columns.Count;
+        var pageRows = Math.Max(1, (int)((_rowsPresenter?.Viewport.Height ?? 0) / (_rowsPresenter?.RowHeight ?? 1)));
+
+        switch (key)
+        {
+            case Key.Up: row = hadCurrent ? row - 1 : row; break;
+            case Key.Down: row = hadCurrent ? row + 1 : row; break;
+            case Key.PageUp: row = hadCurrent ? row - pageRows : row; break;
+            case Key.PageDown: row = hadCurrent ? row + pageRows : row; break;
+            case Key.Home:
+                row = 0;
+                column = 0;
+                break;
+            case Key.End:
+                row = _view.Count - 1;
+                column = columnCount - 1;
+                break;
+            case Key.Left: column = hadCurrent ? Math.Max(0, column - 1) : 0; break;
+            case Key.Right: column = hadCurrent ? Math.Min(columnCount - 1, column + 1) : 0; break;
+            case Key.Tab:
+                // Tab wraps like a spreadsheet: past the last column into the next row.
+                if (hadCurrent)
+                {
+                    if ((modifiers & KeyModifiers.Shift) != 0)
+                    {
+                        column -= 1;
+                        if (column < 0)
+                        {
+                            column = columnCount - 1;
+                            row -= 1;
+                        }
+                    }
+                    else
+                    {
+                        column += 1;
+                        if (column >= columnCount)
+                        {
+                            column = 0;
+                            row += 1;
+                        }
+                    }
+                }
+
+                break;
+            default:
+                return false;
+        }
+
+        row = Math.Clamp(row, 0, _view.Count - 1);
+        var cellColumn = behavior == NavigationBehavior.RowOnly ? -1 : Math.Clamp(column, 0, columnCount - 1);
+        var anchor = _navigationAnchor ?? (row, cellColumn);
+        var isShift = (modifiers & KeyModifiers.Shift) != 0;
+        var isCtrl = (modifiers & KeyModifiers.Control) != 0;
+
+        if (!MoveCurrent(row, cellColumn, SelectionReason.Keyboard))
+        {
+            return true;   // canceled: the key is consumed either way
+        }
+
+        if (!SynchronizeSelectionWithCurrent)
+        {
+            if (!isShift)
+            {
+                _navigationAnchor = (row, cellColumn);
+            }
+
+            return true;
+        }
+
+        if (isShift)
+        {
+            ExtendSelectionTo(row, cellColumn, anchor);
+            return true;
+        }
+
+        _navigationAnchor = (row, cellColumn);
+        if (isCtrl || (SelectionMode == SelectionMode.Extended && PreserveExtendedSelection && HasExtendedSelection))
+        {
+            return true;   // the currency moves; an existing extended selection is preserved
+        }
+
+        ReplaceSelectionAt(row, cellColumn);
+        return true;
+    }
+
+    /// <summary>The row a first navigation key starts from: the selection's first row, else the top.</summary>
+    private int InitialCurrentRow() => _selection.FirstSelectedRowIndex >= 0 ? _selection.FirstSelectedRowIndex : 0;
+
+    /// <summary>Whether the current selection spans more than one row (or cell) — the extended selection.</summary>
+    private bool HasExtendedSelection =>
+        SelectionUnit == SelectionUnit.Row
+            ? _selection.Rows.Count > 1 || _selection.Rows.Any(r => r.Count > 1)
+            : _selection.Cells.Count > 1 || _selection.Cells.Any(c => c.Rows.Count > 1 || c.Columns.Count > 1);
+
+    /// <summary>Shift-move: the selection becomes the anchor-to-current range (rows, or the cell rectangle).</summary>
+    private void ExtendSelectionTo(int row, int column, (int Row, int Column) anchor)
+    {
+        var reason = SelectionReason.Keyboard;
+        if (SelectionUnit == SelectionUnit.Row || column < 0 || anchor.Column < 0)
+        {
+            _selection.ReplaceRows(new IndexRange(Math.Min(anchor.Row, row), Math.Max(anchor.Row, row)), reason);
+        }
+        else
+        {
+            _selection.ReplaceCells(
+                new CellRange(
+                    new IndexRange(Math.Min(anchor.Row, row), Math.Max(anchor.Row, row)),
+                    new IndexRange(Math.Min(anchor.Column, column), Math.Max(anchor.Column, column))),
+                reason);
+        }
+    }
+
+    /// <summary>Plain move: the selection collapses onto the current row (or cell).</summary>
+    private void ReplaceSelectionAt(int row, int column)
+    {
+        var reason = SelectionReason.Keyboard;
+        if (SelectionUnit == SelectionUnit.Row || column < 0)
+        {
+            _selection.ReplaceRows(new IndexRange(row, row), reason);
+        }
+        else
+        {
+            _selection.ReplaceCells(new CellRange(row, column), reason);
+        }
+    }
+
+    /// <summary>Space toggles the current row's selection (the current cell's, in cell unit — the selection's first cell when the currency carries no column).</summary>
+    private void ToggleCurrent()
+    {
+        var reason = SelectionReason.Keyboard;
+        var row = _currentIndex;
+        var column = CurrentColumnIndex;
+
+        if (SelectionUnit == SelectionUnit.Cell && (row < 0 || column < 0))
+        {
+            // Row-only currency still leaves the selection's first cell as the Space target.
+            if (_selection.Cells.Count > 0)
+            {
+                var first = _selection.Cells[0];
+                row = first.Rows.From;
+                column = first.Columns.From;
+            }
+        }
+
+        if (row < 0)
+        {
+            return;
+        }
+
+        if (SelectionUnit == SelectionUnit.Cell)
+        {
+            if (column >= 0)
+            {
+                _selection.ToggleCell(row, column, reason);
+            }
+
+            return;
+        }
+
+        if (SelectionMode == SelectionMode.Single && _selection.IsRowSelected(row))
+        {
+            _selection.RemoveRows(new IndexRange(row, row), reason);
+        }
+        else
+        {
+            _selection.ToggleRow(row, reason);
         }
     }
 
@@ -438,6 +990,12 @@ public class KeplerGrid : TemplatedControl
             _rowsPresenter.Selection = _selection;
             _rowsPresenter.SelectionUnit = SelectionUnit;
             _rowsPresenter.SelectionMode = SelectionMode;
+            _rowsPresenter.RowSelectorWidth = ShowRowSelector ? RowSelectorWidth : 0;
+            _rowsPresenter.Current = _currentIndex >= 0 ? (_currentIndex, CurrentColumnIndex) : null;
+            _rowsPresenter.Navigated -= OnRowsNavigated;
+            _rowsPresenter.Navigated += OnRowsNavigated;
+            _rowsPresenter.PointerPressed -= OnRowsPointerPressed;
+            _rowsPresenter.PointerPressed += OnRowsPointerPressed;
             _rowsPresenter.PropertyChanged -= OnSurfacePropertyChanged;
             _rowsPresenter.PropertyChanged += OnSurfacePropertyChanged;
         }
@@ -474,6 +1032,29 @@ public class KeplerGrid : TemplatedControl
         {
             SetCurrentValue(FixedColumnCountProperty, surface.FixedColumnCount);
         }
+    }
+
+    /// <summary>A press on the rows takes keyboard focus, so the navigation keys reach the grid.</summary>
+    private void OnRowsPointerPressed(object? sender, PointerPressedEventArgs e) => Focus();
+
+    /// <summary>
+    /// A pointer gesture landed on the rows: the currency follows it, per the navigation
+    /// behavior. In cell selection unit the clicked cell focuses too, even under RowOnly —
+    /// the behavior gates the keyboard, not the click.
+    /// </summary>
+    private void OnRowsNavigated(int row, int column)
+    {
+        if (NavigationBehavior == NavigationBehavior.None)
+        {
+            return;
+        }
+
+        var carriesColumn = column >= 0
+            && column != RowsPresenter.SelectorColumn
+            && (NavigationBehavior != NavigationBehavior.RowOnly || SelectionUnit == SelectionUnit.Cell);
+        var cellColumn = carriesColumn ? column : -1;
+        MoveCurrent(row, cellColumn, SelectionReason.PointerClick);
+        _navigationAnchor = (row, cellColumn);
     }
 
     /// <summary>Slides the rows vertically with the scroll offset; horizontal movement is per region.</summary>
@@ -557,7 +1138,25 @@ public class KeplerGrid : TemplatedControl
         _sortHookedView = view;
     }
 
-    private void OnViewSortChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshSortLevels();
+    private void OnViewSortChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        RefreshSortLevels();
+        if ((AutoScrollCurrentItem & AutoScrollCurrentItemTriggers.SortChanged) != 0 && _currentIndex >= 0)
+        {
+            BringCurrentIntoView();
+        }
+    }
+
+    /// <summary>Column set changes: re-resolve the bindings, and drop a removed current column.</summary>
+    private void OnColumnsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        RefreshColumns();
+
+        if (CurrentColumn is { } current && !Columns.Contains(current))
+        {
+            MoveCurrent(_currentIndex, -1, SelectionReason.SourceShift);
+        }
+    }
 
     /// <summary>Mirrors the view's sort index into each column's <see cref="Column.SortingLevel"/>.</summary>
     private void RefreshSortLevels()
@@ -572,9 +1171,9 @@ public class KeplerGrid : TemplatedControl
 
     /// <summary>
     /// The view's items changed under the grid (an edit on a live source, a sort or filter
-    /// reset): the selection shifts with the moved indexes, a reset remaps it by item identity
-    /// (SelectedItems holds the references), and the rows surface re-realizes, since kept
-    /// indexes can alias other items.
+    /// reset): the selection and the currency shift with the moved indexes, a reset remaps both
+    /// by item identity (SelectedItems and CurrentItem hold the references), and the rows surface
+    /// re-realizes, since kept indexes can alias other items.
     /// </summary>
     private void OnViewItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
@@ -582,25 +1181,64 @@ public class KeplerGrid : TemplatedControl
         {
             case NotifyCollectionChangedAction.Add:
                 _selection.ItemsInserted(e.NewStartingIndex, e.NewItems?.Count ?? 0);
+                ShiftCurrentAfterInsert(e.NewStartingIndex, e.NewItems?.Count ?? 0);
                 break;
             case NotifyCollectionChangedAction.Remove:
                 _selection.ItemsRemoved(e.OldStartingIndex, e.OldItems?.Count ?? 0);
+                ShiftCurrentAfterRemove(e.OldStartingIndex, e.OldItems?.Count ?? 0);
                 break;
             case NotifyCollectionChangedAction.Replace:
                 _selection.ItemsRemoved(e.OldStartingIndex, e.OldItems?.Count ?? 0);
                 _selection.ItemsInserted(e.OldStartingIndex, e.NewItems?.Count ?? 0);
+                RefreshCurrentItemAfterReplace();
                 break;
             case NotifyCollectionChangedAction.Move:
                 _selection.ItemsRemoved(e.OldStartingIndex, 1);
                 _selection.ItemsInserted(e.NewStartingIndex, 1);
+                if (_currentIndex == e.OldStartingIndex)
+                {
+                    SetCurrentIndexSilently(e.NewStartingIndex);
+                }
+                else
+                {
+                    ShiftCurrentAfterMove(e.OldStartingIndex, e.NewStartingIndex);
+                }
+
                 break;
             case NotifyCollectionChangedAction.Reset:
                 RemapSelectionByItems();
+                RemapCurrencyByItem();
                 break;
         }
 
         _rowsPresenter?.InvalidateRows();
         SyncSelectionProjections();
+        if ((AutoScrollCurrentItem & AutoScrollCurrentItemTriggers.ItemsSourceChanged) != 0 && _currentIndex >= 0)
+        {
+            BringCurrentIntoView();
+        }
+    }
+
+    /// <summary>A replace keeps the currency's index; the item behind it changed.</summary>
+    private void RefreshCurrentItemAfterReplace()
+    {
+        if (_currentIndex >= 0)
+        {
+            SetCurrentIndexSilently(_currentIndex);
+        }
+    }
+
+    /// <summary>Shifts the currency around a single moved item it was not on.</summary>
+    private void ShiftCurrentAfterMove(int oldIndex, int newIndex)
+    {
+        if (_currentIndex > oldIndex && _currentIndex <= newIndex)
+        {
+            SetCurrentIndexSilently(_currentIndex - 1);
+        }
+        else if (_currentIndex > newIndex && _currentIndex < oldIndex)
+        {
+            SetCurrentIndexSilently(_currentIndex + 1);
+        }
     }
 
     /// <summary>Rebuilds the selection from the item references after a view reset.</summary>

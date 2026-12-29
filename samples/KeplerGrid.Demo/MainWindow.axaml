@@ -17,8 +17,9 @@
             <CheckBox x:Name="ManagerCheck" Content="Column manager" Margin="0,0,16,0" IsCheckedChanged="OnManagerChanged" />
             <CheckBox x:Name="FreezeCheck" Content="Freeze first column" Margin="0,0,16,0" IsCheckedChanged="OnFreezeChanged" />
             <CheckBox x:Name="SortIndexCheck" Content="Sort numbers" IsChecked="True" Margin="0,0,16,0" IsCheckedChanged="OnSortIndexChanged" />
+            <CheckBox x:Name="RowSelectorCheck" Content="Row selector" Margin="0,0,16,0" IsCheckedChanged="OnRowSelectorChanged" />
             <TextBlock VerticalAlignment="Center" Opacity="0.7"
-                       Text="Click a header to sort (additive) — click, Ctrl, Shift or drag to select." />
+                       Text="Click a header to sort (additive) — click, Ctrl, Shift or drag to select; arrows, Tab, PgUp/PgDn, Home/End navigate; Space toggles." />
         </WrapPanel>
 
         <Border Grid.Row="1"

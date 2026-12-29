@@ -196,6 +196,28 @@ public sealed class SelectionModel
 
     public bool HasSelection => _rows.Count > 0 || _cells.Count > 0;
 
+    /// <summary>
+    /// How completely <paramref name="rows"/> is selected (the row dimension; in cell use, the
+    /// rows any selected cell touches) — the three states a group header renders for its members.
+    /// </summary>
+    public SelectionCoverage CoverageOf(IndexRange rows)
+    {
+        var covered = 0;
+        foreach (var range in CoveredRows)
+        {
+            var from = Math.Max(range.From, rows.From);
+            var to = Math.Min(range.To, rows.To);
+            if (from <= to)
+            {
+                covered += to - from + 1;
+            }
+        }
+
+        return covered == 0 ? SelectionCoverage.None
+            : covered == rows.Count ? SelectionCoverage.All
+            : SelectionCoverage.Partial;
+    }
+
     // ---- Row operations ----------------------------------------------------------------------
 
     public bool ReplaceRows(int index, SelectionReason reason) => ReplaceRows(new IndexRange(index, index), reason);

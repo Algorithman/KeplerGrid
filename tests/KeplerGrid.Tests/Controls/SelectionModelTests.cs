@@ -273,4 +273,29 @@ public class SelectionModelTests
         Assert.False(selection.HasSelection);
         Assert.Equal(-1, selection.FirstSelectedRowIndex);
     }
+
+    // ---- Three-state coverage (the M16 group-selection UI renders this) -----------------------
+
+    [Fact]
+    public void Coverage_of_reports_the_three_states()
+    {
+        var selection = new SelectionModel();
+        selection.AddRows(new IndexRange(2, 4), SelectionReason.Programmatic);
+
+        Assert.Equal(SelectionCoverage.All, selection.CoverageOf(new IndexRange(2, 4)));
+        Assert.Equal(SelectionCoverage.Partial, selection.CoverageOf(new IndexRange(3, 6)));
+        Assert.Equal(SelectionCoverage.Partial, selection.CoverageOf(new IndexRange(0, 10)));
+        Assert.Equal(SelectionCoverage.None, selection.CoverageOf(new IndexRange(5, 8)));
+        Assert.Equal(SelectionCoverage.None, selection.CoverageOf(new IndexRange(0, 1)));
+    }
+
+    [Fact]
+    public void Coverage_of_reads_cell_selections_through_their_covered_rows()
+    {
+        var selection = new SelectionModel();
+        selection.ReplaceCells(new CellRange(new IndexRange(1, 3), new IndexRange(0, 1)), SelectionReason.PointerClick);
+
+        Assert.Equal(SelectionCoverage.All, selection.CoverageOf(new IndexRange(1, 3)));
+        Assert.Equal(SelectionCoverage.Partial, selection.CoverageOf(new IndexRange(1, 4)));
+    }
 }

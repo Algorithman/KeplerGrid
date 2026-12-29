@@ -20,6 +20,7 @@ public partial class MainWindow : Window
         Grid.ItemsSource = GenerateEmployees(4_000);
 
         Grid.AfterSelectionChanged += (_, _) => UpdateStatus();
+        Grid.CurrentChanged += (_, _) => UpdateStatus();
         UpdateStatus();
     }
 
@@ -61,14 +62,17 @@ public partial class MainWindow : Window
 
     private void UpdateStatus()
     {
+        var current = Grid.CurrentItem is SampleEmployee employee
+            ? $" · current: #{employee.Id} {employee.Name}"
+            : "";
         if (Grid.SelectionUnit == SelectionUnit.Cell)
         {
             var cells = Grid.SelectedCellRanges.Sum(r => r.Rows.Count * r.Columns.Count);
-            Status.Text = $"{cells:N0} cells selected ({Grid.SelectedItems.Count:N0} rows involved)";
+            Status.Text = $"{cells:N0} cells selected ({Grid.SelectedItems.Count:N0} rows involved){current}";
         }
         else
         {
-            Status.Text = $"{Grid.SelectedItems.Count:N0} rows selected";
+            Status.Text = $"{Grid.SelectedItems.Count:N0} rows selected{current}";
         }
     }
 
@@ -91,6 +95,9 @@ public partial class MainWindow : Window
 
     private void OnSortIndexChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
         Grid.ShowSortIndex = SortIndexCheck.IsChecked == true;
+
+    private void OnRowSelectorChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        Grid.ShowRowSelector = RowSelectorCheck.IsChecked == true;
 }
 
 /// <summary>The demo's sample row: a mix of shapes so sorting shows typed comparisons.</summary>

@@ -1,3 +1,4 @@
+using Avalonia.Automation.Peers;
 using Avalonia.Controls.Presenters;
 using KeplerGrid;
 
@@ -47,4 +48,6 @@ public class CellContainer : ContentPresenter
         Content = null;
         ContentTemplate = null;
     }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new CellContainerAutomationPeer(this);
 }

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Avalonia;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using KeplerGrid;
 
@@ -81,6 +82,8 @@ public class RowContainer : Panel
         _cells.Clear();
         _window = (0, 0);
     }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new RowContainerAutomationPeer(this);
 
     protected override Size ArrangeOverride(Size finalSize)
     {

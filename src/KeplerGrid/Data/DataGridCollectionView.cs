@@ -93,6 +93,7 @@ public sealed class DataGridCollectionView :
     private int _deferRefreshCount;
 
     private INotifyCollectionChanged? _notifyingSource;
+    private readonly ItemChangeTracker _tracker;
 
     /// <summary>Creates a view over <paramref name="source"/>.</summary>
     /// <param name="source">The items source; may be <see langword="null"/> (an empty view).</param>
@@ -100,11 +101,13 @@ public sealed class DataGridCollectionView :
     /// <param name="autoCreateItemProperties">Whether to describe the items automatically. Pass <see langword="false"/> to declare <see cref="ItemProperties"/> by hand.</param>
     public DataGridCollectionView(IEnumerable? source, Type? itemType = null, bool autoCreateItemProperties = true)
     {
+        _tracker = new ItemChangeTracker(OnTrackedItemPropertyChanged);
         Source = source;
         AutoCreateItemProperties = autoCreateItemProperties;
         ItemProperties.ItemType = ItemType = ItemTypeResolver.Resolve(source, itemType);
         RebuildItemProperties();
         _items = EnumerateSource();
+        _tracker.Reconcile(_items);
         AttachSource();
     }
 
@@ -141,6 +144,8 @@ public sealed class DataGridCollectionView :
         }
 
         _items = EnumerateSource();
+        _tracker.Clear();
+        _tracker.Reconcile(_items);
         AttachSource();
 
         OnCountChanged();
@@ -162,6 +167,7 @@ public sealed class DataGridCollectionView :
     private void RefreshCore()
     {
         _items = EnumerateSource();
+        _tracker.Reconcile(_items);
         OnCountChanged();
         OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
     }
@@ -263,10 +269,11 @@ public sealed class DataGridCollectionView :
                 if (e.NewStartingIndex >= 0 && e.NewItems is { Count: > 0 })
                 {
                     _items.InsertRange(e.NewStartingIndex, e.NewItems.Cast<object>());
+                    foreach (var newItem in e.NewItems!) Track(newItem);
                 }
                 else
                 {
-                    _items = EnumerateSource();
+                    ResyncAll();
                 }
 
                 OnCountChanged();
@@ -277,10 +284,11 @@ public sealed class DataGridCollectionView :
                 if (e.OldStartingIndex >= 0 && e.OldItems is { Count: > 0 })
                 {
                     _items.RemoveRange(e.OldStartingIndex, e.OldItems.Count);
+                    foreach (var oldItem in e.OldItems!) Untrack(oldItem);
                 }
                 else
                 {
-                    _items = EnumerateSource();
+                    ResyncAll();
                 }
 
                 OnCountChanged();
@@ -292,12 +300,14 @@ public sealed class DataGridCollectionView :
                 {
                     for (var i = 0; i < e.NewItems.Count; i++)
                     {
+                        Untrack(_items[e.NewStartingIndex + i]);
                         _items[e.NewStartingIndex + i] = e.NewItems[i]!;
+                        Track(_items[e.NewStartingIndex + i]);
                     }
                 }
                 else
                 {
-                    _items = EnumerateSource();
+                    ResyncAll();
                 }
 
                 OnCollectionChanged(e);
@@ -305,10 +315,48 @@ public sealed class DataGridCollectionView :
 
             default:
                 // Move and Reset both need a full re-read to stay coherent.
-                _items = EnumerateSource();
+                ResyncAll();
                 OnCountChanged();
                 OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
                 break;
+        }
+    }
+
+    private void Track(object? item) => _tracker.Track(item);
+
+    private void Untrack(object? item) => _tracker.Untrack(item);
+
+    /// <summary>Re-reads the source and reconciles item tracking without raising notifications.</summary>
+    private void ResyncAll()
+    {
+        _items = EnumerateSource();
+        _tracker.Reconcile(_items);
+    }
+
+    private void OnTrackedItemPropertyChanged(ItemPropertyChangedEventArgs e)
+    {
+        if (_deferRefreshCount > 0)
+        {
+            return;   // the scope's Reset supersedes per-item relays
+        }
+
+        var index = _items.IndexOf(e.Item);
+        if (index < 0)
+        {
+            return;   // no longer in view (or never was)
+        }
+
+        ItemPropertyChanged?.Invoke(this, e with { Index = index });
+
+        // Relay to CollectionChanged-only consumers as a Replace at the item's position, so a
+        // plain rebinder re-reads the row. Only properties the view knows about are relayed.
+        if (e.PropertyName is null || ItemProperties.TryGetValue(e.PropertyName, out _))
+        {
+            OnCollectionChanged(new NotifyCollectionChangedEventArgs(
+                NotifyCollectionChangedAction.Replace,
+                new List<object> { e.Item },
+                new List<object> { e.Item },
+                index));
         }
     }
 
@@ -331,13 +379,24 @@ public sealed class DataGridCollectionView :
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    /// <summary>
+    /// Raised when a property of an item in view changes (for items implementing
+    /// <see cref="INotifyPropertyChanged"/>). Lets sorting, filtering and distinct-value
+    /// tracking react to in-place edits instead of going stale.
+    /// </summary>
+    public event EventHandler<ItemPropertyChangedEventArgs>? ItemPropertyChanged;
+
     private void OnCollectionChanged(NotifyCollectionChangedEventArgs args) =>
         CollectionChanged?.Invoke(this, args);
 
     private void OnCountChanged() =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Count)));
 
-    public void Dispose() => DetachSource();
+    public void Dispose()
+    {
+        DetachSource();
+        _tracker.Dispose();
+    }
 
     // ---- Helpers ---------------------------------------------------------------------------
 

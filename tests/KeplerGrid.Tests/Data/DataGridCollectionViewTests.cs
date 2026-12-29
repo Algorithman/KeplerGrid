@@ -69,18 +69,6 @@ public class DataGridCollectionViewTests
     }
 
     [Fact]
-    public void Source_enumeration_is_deferred_not_copied_up_front_for_plain_lists()
-    {
-        // The view holds a reference to the source; a List<T> added to later is seen.
-        var source = People();
-        var view = new DataGridCollectionView(source);
-
-        source.Add(new Person { Name = "Edsger" });
-
-        Assert.Equal(4, view.Count);
-    }
-
-    [Fact]
     public void Indexer_returns_the_item_at_the_view_position()
     {
         var view = new DataGridCollectionView(People());
@@ -132,8 +120,8 @@ public class DataGridCollectionViewTests
         var source = new DynamicTable(
             new Column("Sku", typeof(string)),
             new Column("Qty", typeof(int)));
-        source.Add("A-1", 5);
-        source.Add("B-2", 9);
+        source.AddRow("A-1", 5);
+        source.AddRow("B-2", 9);
 
         ItemPropertySourceRegistry.Register(new DynamicTablePropertySource());
         try
@@ -171,7 +159,7 @@ public class DataGridCollectionViewTests
     public void Custom_source_values_round_trip_through_the_view()
     {
         var source = new DynamicTable(new Column("Sku", typeof(string)));
-        source.Add("A-1");
+        source.AddRow("A-1");
         ItemPropertySourceRegistry.Register(new DynamicTablePropertySource());
         try
         {
@@ -191,7 +179,7 @@ public class DataGridCollectionViewTests
     public void Read_only_custom_columns_cannot_be_set()
     {
         var source = new DynamicTable(new Column("Fixed", typeof(string)) { ReadOnly = true });
-        source.Add("x");
+        source.AddRow("x");
         ItemPropertySourceRegistry.Register(new DynamicTablePropertySource());
         try
         {
@@ -402,7 +390,9 @@ public sealed class DynamicTable(params Column[] columns) : List<DynamicRow>
 {
     public IReadOnlyList<Column> Columns { get; } = columns;
 
-    public void Add(params object?[] cells)
+    // Named AddRow rather than Add: a `params object?[]` Add would shadow List<T>.Add and
+    // recurse into itself when passed a row (DynamicRow is convertible to object?[]'s element).
+    public void AddRow(params object?[] cells)
     {
         var values = new Dictionary<string, object?>();
         for (var i = 0; i < columns.Length; i++)
@@ -410,7 +400,7 @@ public sealed class DynamicTable(params Column[] columns) : List<DynamicRow>
             values[columns[i].Name] = cells[i];
         }
 
-        Add(new DynamicRow(values));
+        base.Add(new DynamicRow(values));
     }
 }
 

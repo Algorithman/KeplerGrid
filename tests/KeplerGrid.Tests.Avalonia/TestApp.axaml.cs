@@ -1,7 +1,7 @@
 using Avalonia;
 using Avalonia.Markup.Xaml;
 
-namespace KeplerGrid.Tests;
+namespace KeplerGrid.Tests.Avalonia;
 
 public class TestApp : Application
 {

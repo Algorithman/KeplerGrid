@@ -3,9 +3,9 @@ using Avalonia.Headless;
 using Avalonia.Platform;
 using Avalonia.Skia;
 
-[assembly: AvaloniaTestApplication(typeof(KeplerGrid.Tests.TestAppBuilder))]
+[assembly: AvaloniaTestApplication(typeof(KeplerGrid.Tests.Avalonia.TestAppBuilder))]
 
-namespace KeplerGrid.Tests;
+namespace KeplerGrid.Tests.Avalonia;
 
 public static class TestAppBuilder
 {

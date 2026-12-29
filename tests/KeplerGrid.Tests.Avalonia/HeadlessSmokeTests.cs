@@ -5,7 +5,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Media;
 using Xunit;
 
-namespace KeplerGrid.Tests;
+namespace KeplerGrid.Tests.Avalonia;
 
 public class HeadlessSmokeTests
 {

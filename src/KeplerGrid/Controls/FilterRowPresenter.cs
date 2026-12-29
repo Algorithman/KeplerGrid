@@ -291,17 +291,8 @@ public class FilterRowPresenter : ColumnLayoutPanel
         _scrollCells.InvalidateMeasure();
     }
 
-    /// <summary>Whether the column offers a filter editor: its own gate, the property's auto-filter gate, and a known field.</summary>
-    private bool IsFilterable(Column column)
-    {
-        if (!column.AllowFilter || string.IsNullOrEmpty(column.FieldName))
-        {
-            return false;
-        }
-
-        var property = View?.ItemProperties[column.FieldName];
-        return property is not null && property.AllowAutoFilter;
-    }
+    /// <summary>Whether the column offers a filter editor: the shared auto-filterability gate.</summary>
+    private bool IsFilterable(Column column) => column.IsAutoFilterable(View);
 
     /// <summary>The text a freshly realized cell starts with: the row's kept text, else the active criterion's expression.</summary>
     private string SeedText(Column column)

@@ -49,6 +49,9 @@ public class KeplerGrid : TemplatedControl
     public static readonly StyledProperty<int> ApplyFilterDelayProperty =
         AvaloniaProperty.Register<KeplerGrid, int>(nameof(ApplyFilterDelay), defaultValue: 700);
 
+    public static readonly StyledProperty<Data.AutoFilterMode> AutoFilterModeProperty =
+        AvaloniaProperty.Register<KeplerGrid, Data.AutoFilterMode>(nameof(AutoFilterMode), defaultValue: Data.AutoFilterMode.And);
+
     public static readonly StyledProperty<int> FixedColumnCountProperty =
         AvaloniaProperty.Register<KeplerGrid, int>(nameof(FixedColumnCount), defaultValue: 0);
 
@@ -215,6 +218,18 @@ public class KeplerGrid : TemplatedControl
     {
         get => GetValue(ApplyFilterDelayProperty);
         set => SetValue(ApplyFilterDelayProperty, value);
+    }
+
+    /// <summary>
+    /// How checked auto-filter values combine: an item must match them in every auto-filtered
+    /// column (<see cref="Data.AutoFilterMode.And"/>), in at least one
+    /// (<see cref="Data.AutoFilterMode.Or"/>), or auto-filters are ignored
+    /// (<see cref="Data.AutoFilterMode.None"/>). Mirrored onto the view.
+    /// </summary>
+    public Data.AutoFilterMode AutoFilterMode
+    {
+        get => GetValue(AutoFilterModeProperty);
+        set => SetValue(AutoFilterModeProperty, value);
     }
 
     /// <summary>How many of the first visible columns are frozen on the left while the rest scroll.</summary>
@@ -794,6 +809,10 @@ public class KeplerGrid : TemplatedControl
         {
             UpdateSelectionSuppression();
         }
+        else if (change.Property == AutoFilterModeProperty)
+        {
+            _view.AutoFilterMode = AutoFilterMode;
+        }
     }
 
     /// <summary>Ctrl+A selects everything; the navigation keys move the currency (see <see cref="HandleNavigationKey"/>).</summary>
@@ -1177,6 +1196,7 @@ public class KeplerGrid : TemplatedControl
         _view = source as DataGridCollectionView ?? new DataGridCollectionView(source);
         _view.ItemProperties.CollectionChanged += OnItemPropertiesChanged;
         _view.CollectionChanged += OnViewItemsChanged;
+        _view.AutoFilterMode = AutoFilterMode;
         HookSortNotifications(_view);
 
         _provider = new ViewRowProvider(_view);

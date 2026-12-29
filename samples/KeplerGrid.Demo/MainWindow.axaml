@@ -20,7 +20,7 @@
             <CheckBox x:Name="RowSelectorCheck" Content="Row selector" Margin="0,0,16,0" IsCheckedChanged="OnRowSelectorChanged" />
             <CheckBox x:Name="FilterRowCheck" Content="Filter row" Margin="0,0,16,0" IsCheckedChanged="OnFilterRowChanged" />
             <TextBlock VerticalAlignment="Center" Opacity="0.7"
-                       Text="Click a header to sort (additive) — click, Ctrl, Shift or drag to select; arrows, Tab, PgUp/PgDn, Home/End navigate; Space toggles; the filter row parses &gt; 30, a OR b, NOT x, NULL." />
+                       Text="Click a header to sort (additive); the ▼ header button opens the distinct-values checklist; the filter row parses &gt; 30, a OR b, NOT x, NULL; click, Ctrl, Shift or drag to select; arrows, Tab, PgUp/PgDn, Home/End navigate; Space toggles." />
         </WrapPanel>
 
         <Border Grid.Row="1"

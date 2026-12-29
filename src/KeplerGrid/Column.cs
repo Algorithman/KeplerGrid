@@ -62,6 +62,9 @@ public class Column : AvaloniaObject
     public static readonly StyledProperty<IDataTemplate?> FilterEditorTemplateProperty =
         AvaloniaProperty.Register<Column, IDataTemplate?>(nameof(FilterEditorTemplate));
 
+    public static readonly StyledProperty<IDataTemplate?> AutoFilterItemTemplateProperty =
+        AvaloniaProperty.Register<Column, IDataTemplate?>(nameof(AutoFilterItemTemplate));
+
     public static readonly StyledProperty<int> SortingLevelProperty =
         AvaloniaProperty.Register<Column, int>(nameof(SortingLevel), defaultValue: -1);
 
@@ -143,6 +146,17 @@ public class Column : AvaloniaObject
     {
         get => GetValue(TooltipProperty);
         set => SetValue(TooltipProperty, value);
+    }
+
+    /// <summary>
+    /// The template the auto-filter dropdown builds each value row's content from. The content
+    /// is the text the user sees — the display-text projection (a foreign key's display value),
+    /// so templates style the visible text. Without a template the text is shown as is.
+    /// </summary>
+    public IDataTemplate? AutoFilterItemTemplate
+    {
+        get => GetValue(AutoFilterItemTemplateProperty);
+        set => SetValue(AutoFilterItemTemplateProperty, value);
     }
 
     /// <summary>Whether header clicks may sort by this column. The item property's own <see cref="ItemProperty.AllowSort"/> gate applies on top.</summary>
@@ -277,6 +291,22 @@ public class Column : AvaloniaObject
 
     /// <summary>The header text this column displays.</summary>
     public string? EffectiveTitle => Title ?? ItemProperty?.Title ?? FieldName;
+
+    /// <summary>
+    /// Whether the column offers auto-filtering (the header dropdown and a filter-row editor):
+    /// its own <see cref="AllowFilter"/> gate, the property's <see cref="ItemProperty.AllowAutoFilter"/>
+    /// gate, and a known field name with a backing property.
+    /// </summary>
+    internal bool IsAutoFilterable(DataGridCollectionView? view)
+    {
+        if (!AllowFilter || string.IsNullOrEmpty(FieldName))
+        {
+            return false;
+        }
+
+        var property = view?.ItemProperties[FieldName];
+        return property is not null && property.AllowAutoFilter;
+    }
 
     /// <summary><see langword="true"/> when a field name was set but no matching item property exists.</summary>
     public bool HasFieldError => !string.IsNullOrEmpty(FieldName) && ItemProperty is null;

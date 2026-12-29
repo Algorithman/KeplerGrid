@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.Specialized;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Media;
 using KeplerGrid;
@@ -54,6 +55,8 @@ public class HeadersPresenter : ColumnLayoutPanel
     private readonly Stack<HeaderContainer> _pool = new();
     private readonly Border _dropMark = CreateDropMark();
     private readonly Border _splitter = CreateSplitter();
+    private Popup? _filterPopup;
+    private Column? _activeFilterColumn;
     private HeaderContainer? _dragHeader;
     private Column? _dragColumn;
     private Point _dragOrigin;
@@ -96,6 +99,12 @@ public class HeadersPresenter : ColumnLayoutPanel
 
     /// <summary>The currently realized header containers.</summary>
     public IReadOnlyCollection<HeaderContainer> RealizedHeaders => _headers.Values;
+
+    /// <summary>The open auto-filter dropdown popup, or <see langword="null"/> while closed.</summary>
+    public Popup? FilterPopup => _filterPopup;
+
+    /// <summary>The column whose auto-filter dropdown is open, or <see langword="null"/>.</summary>
+    public Column? ActiveFilterColumn => _activeFilterColumn;
 
     /// <summary><see langword="true"/> while a drag is showing the drop mark.</summary>
     public bool IsDropMarkVisible => _dropMark.IsVisible;
@@ -217,6 +226,89 @@ public class HeadersPresenter : ColumnLayoutPanel
         header.SortLevel = ShowSortIndex ? level : -1;
     }
 
+    // ---- Auto-filter dropdown ------------------------------------------------------------------
+
+    /// <summary>Pushes each realized header's filter-button visibility and active tint from the column gates.</summary>
+    private void ApplyFilterState()
+    {
+        foreach (var header in _headers.Values)
+        {
+            var column = header.Column;
+            var property = column?.FieldName is { } fieldName ? View?.ItemProperties[fieldName] : null;
+            header.ShowFilterButton = column is not null && column.IsAutoFilterable(View);
+            header.IsFilterActive = property is not null && property.AutoFilterValues.Count > 0;
+        }
+    }
+
+    private void OnFilterButtonClicked(object? sender, EventArgs e)
+    {
+        if (sender is not HeaderContainer header)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(_activeFilterColumn, header.Column))
+        {
+            CloseFilterPopup();   // the light dismiss may already have closed it; a second click stays closed
+            return;
+        }
+
+        OpenFilterDropdown(header);
+    }
+
+    /// <summary>Opens the auto-filter dropdown for <paramref name="header"/>'s column, closing any open one.</summary>
+    private void OpenFilterDropdown(HeaderContainer header)
+    {
+        var column = header.Column;
+        if (column is null || View is null || !column.IsAutoFilterable(View))
+        {
+            return;
+        }
+
+        var property = View.ItemProperties[column.FieldName!]!;
+        CloseFilterPopup();
+
+        var dropdown = new AutoFilterDropdown(View, property, column);
+        var host = new Border
+        {
+            // Until the theme styles the popup (M17): a light surface with a hairline border.
+            Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromRgb(0xFA, 0xFA, 0xFA)),
+            BorderBrush = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromRgb(0xCC, 0xCC, 0xCC)),
+            BorderThickness = new Thickness(1),
+            MinWidth = 150,
+            Child = dropdown,
+        };
+
+        _filterPopup = new Popup
+        {
+            PlacementTarget = header,
+            Placement = PlacementMode.Bottom,
+            IsLightDismissEnabled = true,
+            Child = host,
+        };
+        _filterPopup.Closed += (_, _) => ApplyFilterState();
+
+        // A popup only opens when it is part of a rooted tree.
+        Children.Add(_filterPopup);
+        _filterPopup.IsOpen = true;
+        _activeFilterColumn = column;
+    }
+
+    /// <summary>Closes the open auto-filter dropdown, if any.</summary>
+    public void CloseFilterPopup()
+    {
+        if (_filterPopup is null)
+        {
+            return;
+        }
+
+        _filterPopup.IsOpen = false;
+        Children.Remove(_filterPopup);
+        _filterPopup = null;
+        _activeFilterColumn = null;
+        ApplyFilterState();
+    }
+
     protected override void OnColumnPresentationChanged(AvaloniaPropertyChangedEventArgs e)
     {
         if (e.Property == Column.TitleProperty || e.Property == Column.TooltipProperty)
@@ -303,6 +395,7 @@ public class HeadersPresenter : ColumnLayoutPanel
         {
             var header = _headers[column];
             _headers.Remove(column);
+            UnhookHeader(header);
             ((Panel)header.Parent!).Children.Remove(header);
             header.Reset();
             _pool.Push(header);
@@ -319,10 +412,7 @@ public class HeadersPresenter : ColumnLayoutPanel
                 header = _pool.TryPop(out var pooled) ? pooled : new HeaderContainer();
                 header.Column = slot.Column;
                 header.Refresh();
-                header.PointerPressed += OnHeaderPressed;
-                header.PointerMoved += OnHeaderMoved;
-                header.PointerReleased += OnHeaderReleased;
-                header.PointerCaptureLost += OnHeaderCaptureLost;
+                HookHeader(header);
                 _headers[slot.Column] = header;
                 home.Children.Add(header);
             }
@@ -339,15 +429,34 @@ public class HeadersPresenter : ColumnLayoutPanel
             header.LeftNeighborWidth = index > 0 ? _slots[index - 1].Width : 0;
         }
 
-        // Freshly realized headers pick up the current sort state; already realized ones are
-        // refreshed too, which costs a dictionary lookup per header and keeps stale badges
-        // from surviving any reconcile.
+        // Freshly realized headers pick up the current sort and filter state; already realized
+        // ones are refreshed too, which costs a dictionary lookup per header and keeps stale
+        // badges from surviving any reconcile.
         ApplySortState();
+        ApplyFilterState();
 
         // Same rule as the rows' regions: refreshed region coordinates need an arrange-invalid
         // panel, or the identical arrange rect skips the re-placement.
         _fixedHeaders.InvalidateMeasure();
         _scrollHeaders.InvalidateMeasure();
+    }
+
+    private void HookHeader(HeaderContainer header)
+    {
+        header.PointerPressed += OnHeaderPressed;
+        header.PointerMoved += OnHeaderMoved;
+        header.PointerReleased += OnHeaderReleased;
+        header.PointerCaptureLost += OnHeaderCaptureLost;
+        header.FilterButtonClicked += OnFilterButtonClicked;
+    }
+
+    private void UnhookHeader(HeaderContainer header)
+    {
+        header.PointerPressed -= OnHeaderPressed;
+        header.PointerMoved -= OnHeaderMoved;
+        header.PointerReleased -= OnHeaderReleased;
+        header.PointerCaptureLost -= OnHeaderCaptureLost;
+        header.FilterButtonClicked -= OnFilterButtonClicked;
     }
 
     // ---- Header drag reorder -------------------------------------------------------------------

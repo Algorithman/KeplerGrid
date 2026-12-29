@@ -83,7 +83,7 @@ public static class ItemPropertySourceRegistry
 /// on <see cref="Refresh"/>; call <see cref="Refresh"/> after mutating such a source.
 /// </para>
 /// </remarks>
-public sealed class DataGridCollectionView :
+public sealed partial class DataGridCollectionView :
     IReadOnlyList<object>,
     INotifyCollectionChanged,
     INotifyPropertyChanged,
@@ -167,6 +167,7 @@ public sealed class DataGridCollectionView :
     private void RefreshCore()
     {
         _items = EnumerateSource();
+        if (SortDescriptions.Count > 0) _items.Sort(CreateSnapshotComparer());
         _tracker.Reconcile(_items);
         OnCountChanged();
         OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
@@ -266,33 +267,58 @@ public sealed class DataGridCollectionView :
         switch (e.Action)
         {
             case NotifyCollectionChangedAction.Add:
-                if (e.NewStartingIndex >= 0 && e.NewItems is { Count: > 0 })
+                if (SortDescriptions.Count > 0)
+                {
+                    // Sorted view: every item lands at its own position.
+                    foreach (var newItem in e.NewItems!.Cast<object>()) InsertSorted(newItem);
+                }
+                else if (e.NewStartingIndex >= 0 && e.NewItems is { Count: > 0 })
                 {
                     _items.InsertRange(e.NewStartingIndex, e.NewItems.Cast<object>());
                     foreach (var newItem in e.NewItems!) Track(newItem);
+                    OnCountChanged();
+                    OnCollectionChanged(e);
                 }
                 else
                 {
                     ResyncAll();
+                    OnCountChanged();
+                    OnCollectionChanged(e);
                 }
 
-                OnCountChanged();
-                OnCollectionChanged(e);
                 break;
 
             case NotifyCollectionChangedAction.Remove:
-                if (e.OldStartingIndex >= 0 && e.OldItems is { Count: > 0 })
+                if (SortDescriptions.Count > 0)
+                {
+                    // View indices differ from source indices when sorted: remove by identity.
+                    foreach (var oldItem in e.OldItems!.Cast<object>())
+                    {
+                        var index = _items.IndexOf(oldItem);
+                        if (index >= 0)
+                        {
+                            _items.RemoveAt(index);
+                            Untrack(oldItem);
+                            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, oldItem, index));
+                        }
+                    }
+
+                    OnCountChanged();
+                }
+                else if (e.OldStartingIndex >= 0 && e.OldItems is { Count: > 0 })
                 {
                     _items.RemoveRange(e.OldStartingIndex, e.OldItems.Count);
                     foreach (var oldItem in e.OldItems!) Untrack(oldItem);
+                    OnCountChanged();
+                    OnCollectionChanged(e);
                 }
                 else
                 {
                     ResyncAll();
+                    OnCountChanged();
+                    OnCollectionChanged(e);
                 }
 
-                OnCountChanged();
-                OnCollectionChanged(e);
                 break;
 
             case NotifyCollectionChangedAction.Replace:
@@ -347,6 +373,17 @@ public sealed class DataGridCollectionView :
         }
 
         ItemPropertyChanged?.Invoke(this, e with { Index = index });
+
+        // If a sort key changed, the item may belong elsewhere now.
+        if (SortDescriptions.Count > 0 && (e.PropertyName is null || SortIndex.Contains(e.PropertyName)))
+        {
+            if (EnsureSortedPosition(e.Item))
+            {
+                // It moved: consumers learn through the Reset-style relay below.
+                OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+                return;
+            }
+        }
 
         // Relay to CollectionChanged-only consumers as a Replace at the item's position, so a
         // plain rebinder re-reads the row. Only properties the view knows about are relayed.

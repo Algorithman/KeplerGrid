@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Globalization;
 using System.Reflection;
 
@@ -179,6 +180,20 @@ public sealed record ItemProperty
 
     /// <summary>An arbitrary parameter made available to the converter. Never interpreted by the grid.</summary>
     public object? ConverterParameter { get; init; }
+
+    // ---- Sorting (behavioral; may be configured at any time) ------------------------------
+
+    /// <summary>Whether the property can be sorted by clicking its header. Default <see langword="true"/>.</summary>
+    public bool AllowSort { get; set; } = true;
+
+    /// <summary>
+    /// The comparer used to order this property's values. When <see langword="null"/>, the
+    /// default comparison for the value type is used (ordinal for strings).
+    /// </summary>
+    public IComparer? SortComparer { get; set; }
+
+    /// <summary>The directions successive header clicks cycle through. <see langword="null"/> means <see cref="SortDirectionCycle.Default"/>.</summary>
+    public SortDirectionCycle? SortDirectionCycle { get; set; }
 
     /// <summary><see langword="true"/> once this property has been added to a collection and can no longer be configured.</summary>
     public bool IsSealed { get; private set; }

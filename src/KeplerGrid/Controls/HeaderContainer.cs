@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using KeplerGrid;
+using KeplerGrid.Data;
 
 namespace KeplerGrid.Controls;
 
@@ -13,7 +14,10 @@ namespace KeplerGrid.Controls;
 /// One recycled header: shows its column's <see cref="Column.EffectiveTitle"/>, carries its
 /// <see cref="Column.Tooltip"/>, and hosts the resize grips on both edges (either grip resizes
 /// its column; dragging converts a star width to absolute pixels, clamped to Min/MaxWidth — the
-/// same behaviour as every classic grid). Headers are pooled and rebound by
+/// same behaviour as every classic grid). A plain click on the body is the sort toggle, and the
+/// strip pushes the column's current sort state into <see cref="SortDirection"/> and
+/// <see cref="SortLevel"/>, which the badge (direction glyph + 1-based order number) renders
+/// right-aligned ahead of the grips. Headers are pooled and rebound by
 /// <see cref="Refresh"/> — never assume an instance keeps the column it was created for.
 /// </summary>
 public class HeaderContainer : Panel
@@ -21,7 +25,15 @@ public class HeaderContainer : Panel
     /// <summary>The width of each resize grip's hit area.</summary>
     public const double GripWidth = 6;
 
+    public static readonly StyledProperty<SortDirection> SortDirectionProperty =
+        AvaloniaProperty.Register<HeaderContainer, SortDirection>(nameof(SortDirection));
+
+    public static readonly StyledProperty<int> SortLevelProperty =
+        AvaloniaProperty.Register<HeaderContainer, int>(nameof(SortLevel), defaultValue: -1);
+
     private readonly ContentPresenter _title = new() { VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _sortGlyph = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _sortLevel = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 0, 0) };
     private readonly Border _leftGrip = CreateGrip();
     private readonly Border _rightGrip = CreateGrip();
     private bool _resizing;
@@ -37,13 +49,35 @@ public class HeaderContainer : Panel
 
     internal double RegionWidth { get; set; }
 
+    /// <summary>
+    /// The column's current sort direction as the strip resolved it from the view;
+    /// <see cref="SortDirection.None"/> hides the badge.
+    /// </summary>
+    public SortDirection SortDirection
+    {
+        get => GetValue(SortDirectionProperty);
+        set => SetValue(SortDirectionProperty, value);
+    }
+
+    /// <summary>
+    /// The 0-based sort level to render as a 1-based order number, or -1 for no number —
+    /// set by the strip, which folds <c>ShowSortIndex</c> in here.
+    /// </summary>
+    public int SortLevel
+    {
+        get => GetValue(SortLevelProperty);
+        set => SetValue(SortLevelProperty, value);
+    }
+
     public HeaderContainer()
     {
         // Hit-testable but invisible until the theme paints the header: presses on the header
-        // body (drag-reorder now, sort clicks in M12) must land on the header, not fall through
-        // to whatever sits behind the grid.
+        // body (sort clicks, drag-reorder) must land on the header, not fall through to
+        // whatever sits behind the grid.
         Background = Brushes.Transparent;
         Children.Add(_title);
+        Children.Add(_sortGlyph);
+        Children.Add(_sortLevel);
         Children.Add(_leftGrip);
         Children.Add(_rightGrip);
 
@@ -77,27 +111,79 @@ public class HeaderContainer : Panel
         Column = null;
         _title.Content = null;
         ToolTip.SetTip(this, null);
+        SortDirection = SortDirection.None;
+        SortLevel = -1;
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+
+        if (change.Property == SortDirectionProperty || change.Property == SortLevelProperty)
+        {
+            RefreshSortBadge();
+            InvalidateMeasure();
+        }
+    }
+
+    private void RefreshSortBadge()
+    {
+        _sortGlyph.Text = SortDirection switch
+        {
+            SortDirection.Ascending => "▲",
+            SortDirection.Descending => "▼",
+            _ => null,
+        };
+        _sortGlyph.IsVisible = SortDirection != SortDirection.None;
+        _sortLevel.Text = SortLevel >= 0 ? (SortLevel + 1).ToString() : null;
+        _sortLevel.IsVisible = SortLevel >= 0;
+    }
+
+    /// <summary>The width the sort badge occupies right of the title (0 while unsorted).</summary>
+    private double SortBadgeWidth()
+    {
+        var width = 0d;
+        if (_sortGlyph.IsVisible) width += _sortGlyph.DesiredSize.Width;
+        if (_sortLevel.IsVisible) width += _sortLevel.DesiredSize.Width;
+        return width;
     }
 
     protected override Size MeasureOverride(Size availableSize)
     {
         var titleWidth = Math.Max(0, availableSize.Width - 2 * GripWidth);
         _title.Measure(new Size(titleWidth, availableSize.Height));
+        _sortGlyph.Measure(new Size(double.PositiveInfinity, availableSize.Height));
+        _sortLevel.Measure(new Size(double.PositiveInfinity, availableSize.Height));
         _leftGrip.Measure(new Size(GripWidth, availableSize.Height));
         _rightGrip.Measure(new Size(GripWidth, availableSize.Height));
 
         var width = double.IsFinite(availableSize.Width)
-            ? _title.DesiredSize.Width + 2 * GripWidth
+            ? _title.DesiredSize.Width + 2 * GripWidth + SortBadgeWidth()
             : double.PositiveInfinity;
         return new Size(width, _title.DesiredSize.Height);
     }
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        var titleWidth = Math.Max(0, finalSize.Width - 2 * GripWidth);
+        var badgeWidth = SortBadgeWidth();
+        var titleWidth = Math.Max(0, finalSize.Width - 2 * GripWidth - badgeWidth);
         _title.Arrange(new Rect(GripWidth, 0, titleWidth, finalSize.Height));
         _leftGrip.Arrange(new Rect(0, 0, GripWidth, finalSize.Height));
         _rightGrip.Arrange(new Rect(finalSize.Width - GripWidth, 0, GripWidth, finalSize.Height));
+
+        // The badge right-aligns ahead of the right grip; the number follows the glyph.
+        var x = finalSize.Width - GripWidth;
+        if (_sortLevel.IsVisible)
+        {
+            x -= _sortLevel.DesiredSize.Width;
+            _sortLevel.Arrange(new Rect(x, 0, _sortLevel.DesiredSize.Width, finalSize.Height));
+        }
+
+        if (_sortGlyph.IsVisible)
+        {
+            x -= _sortGlyph.DesiredSize.Width;
+            _sortGlyph.Arrange(new Rect(x, 0, _sortGlyph.DesiredSize.Width, finalSize.Height));
+        }
 
         return finalSize;
     }

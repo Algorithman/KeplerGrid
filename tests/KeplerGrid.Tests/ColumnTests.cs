@@ -90,4 +90,13 @@ public class ColumnTests
         Assert.Equal(-1, replaced.VisiblePosition);
         Assert.Equal(-1, kept.VisiblePosition);
     }
+
+    [Fact]
+    public void Sorting_starts_enabled_and_unsorted()
+    {
+        var column = new Column { FieldName = "A" };
+
+        Assert.True(column.AllowSort);
+        Assert.Equal(-1, column.SortingLevel);   // the grid mirrors the view's sort index into it
+    }
 }

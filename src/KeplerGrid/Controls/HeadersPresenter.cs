@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using KeplerGrid;
+using KeplerGrid.Data;
 
 namespace KeplerGrid.Controls;
 
@@ -15,9 +17,11 @@ namespace KeplerGrid.Controls;
 /// <see cref="ColumnLayoutPanel.FixedColumnCount"/> the strip splits into a fixed region
 /// (screen-static) and a clipped scroll region; the splitter between them drags the fixed
 /// boundary with drop marks. Dragging a header body past the <see cref="DragThreshold"/>
-/// reorders the column on release; the resize grips consume their own presses, so the
-/// interactions never collide. With the sticky-header milestone the strip is already pinned
-/// vertically; its containers are recycled.
+/// reorders the column on release; a plain click toggles the column's sort through the
+/// <see cref="View"/> (additive — an unsorted column joins the multi-sort as its last level)
+/// and the strip pushes every realized header's sort state for the badge; the resize grips
+/// consume their own presses, so the interactions never collide. With the sticky-header
+/// milestone the strip is already pinned vertically; its containers are recycled.
 /// </summary>
 public class HeadersPresenter : ColumnLayoutPanel
 {
@@ -26,6 +30,12 @@ public class HeadersPresenter : ColumnLayoutPanel
 
     public static readonly StyledProperty<Vector> OffsetProperty =
         AvaloniaProperty.Register<HeadersPresenter, Vector>(nameof(Offset));
+
+    public static readonly StyledProperty<DataGridCollectionView?> ViewProperty =
+        AvaloniaProperty.Register<HeadersPresenter, DataGridCollectionView?>(nameof(View));
+
+    public static readonly StyledProperty<bool> ShowSortIndexProperty =
+        AvaloniaProperty.Register<HeadersPresenter, bool>(nameof(ShowSortIndex), defaultValue: true);
 
     /// <summary>Horizontal movement before a header press becomes a drag. Below it, a press-release is a plain click.</summary>
     public const double DragThreshold = 4;
@@ -64,6 +74,24 @@ public class HeadersPresenter : ColumnLayoutPanel
     {
         get => GetValue(OffsetProperty);
         set => SetValue(OffsetProperty, value);
+    }
+
+    /// <summary>
+    /// The collection view the headers sort against; set by the grid. A plain header click
+    /// toggles the column's sort through it, and every sort change (from clicks or programmatic
+    /// edits alike) refreshes the realized headers' badges.
+    /// </summary>
+    public DataGridCollectionView? View
+    {
+        get => GetValue(ViewProperty);
+        set => SetValue(ViewProperty, value);
+    }
+
+    /// <summary>Whether sorted headers show their 1-based order number next to the direction glyph.</summary>
+    public bool ShowSortIndex
+    {
+        get => GetValue(ShowSortIndexProperty);
+        set => SetValue(ShowSortIndexProperty, value);
     }
 
     /// <summary>The currently realized header containers.</summary>
@@ -146,6 +174,47 @@ public class HeadersPresenter : ColumnLayoutPanel
         {
             InvalidateMeasure();
         }
+        else if (change.Property == ViewProperty)
+        {
+            HookSortNotifications(change.OldValue as DataGridCollectionView, change.NewValue as DataGridCollectionView);
+            ApplySortState();
+        }
+        else if (change.Property == ShowSortIndexProperty)
+        {
+            ApplySortState();
+        }
+    }
+
+    /// <summary>Follows the view's sort criteria so click and programmatic edits both refresh the badges.</summary>
+    private void HookSortNotifications(DataGridCollectionView? oldView, DataGridCollectionView? newView)
+    {
+        if (ReferenceEquals(oldView, newView))
+        {
+            return;
+        }
+
+        // Touching SortDescriptions materializes the lazily created collection.
+        oldView?.SortDescriptions.CollectionChanged -= OnViewSortChanged;
+        newView?.SortDescriptions.CollectionChanged += OnViewSortChanged;
+    }
+
+    private void OnViewSortChanged(object? sender, NotifyCollectionChangedEventArgs e) => ApplySortState();
+
+    /// <summary>Pushes each realized header's current sort state (direction, order number) from the view.</summary>
+    private void ApplySortState()
+    {
+        foreach (var header in _headers.Values)
+        {
+            SetSortState(header);
+        }
+    }
+
+    private void SetSortState(HeaderContainer header)
+    {
+        var fieldName = header.Column?.FieldName ?? string.Empty;
+        header.SortDirection = View?.GetSortDirection(fieldName) ?? SortDirection.None;
+        var level = View?.SortIndex[fieldName] ?? -1;
+        header.SortLevel = ShowSortIndex ? level : -1;
     }
 
     protected override void OnColumnPresentationChanged(AvaloniaPropertyChangedEventArgs e)
@@ -268,6 +337,11 @@ public class HeadersPresenter : ColumnLayoutPanel
             header.RegionWidth = slot.Width;
         }
 
+        // Freshly realized headers pick up the current sort state; already realized ones are
+        // refreshed too, which costs a dictionary lookup per header and keeps stale badges
+        // from surviving any reconcile.
+        ApplySortState();
+
         // Same rule as the rows' regions: refreshed region coordinates need an arrange-invalid
         // panel, or the identical arrange rect skips the re-placement.
         _fixedHeaders.InvalidateMeasure();
@@ -334,8 +408,31 @@ public class HeadersPresenter : ColumnLayoutPanel
         if (wasDragging && column is not null)
         {
             MoveColumn(column, dropIndex);
-            e.Handled = true;   // a plain click below the threshold stays unhandled (M12 sort)
+            e.Handled = true;
+            return;
         }
+
+        // A plain click (below the drag threshold) is the sort toggle; handled when it took
+        // effect, so cancelable gates and events leave the gesture unconsumed.
+        if (column is not null && TryToggleSort(column))
+        {
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>
+    /// Toggles <paramref name="column"/>'s sort through the view: the additive multi-sort
+    /// (<see cref="DataGridCollectionView.ToggleSort"/>) gated by the column's
+    /// <see cref="Column.AllowSort"/> — the item property's own gate applies inside the view.
+    /// </summary>
+    private bool TryToggleSort(Column column)
+    {
+        if (!column.AllowSort || View is null)
+        {
+            return false;
+        }
+
+        return View.ToggleSort(column.FieldName ?? string.Empty);
     }
 
     private void OnHeaderCaptureLost(object? sender, PointerCaptureLostEventArgs e) => EndDrag();

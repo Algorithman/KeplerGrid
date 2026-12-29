@@ -14,7 +14,8 @@ namespace KeplerGrid;
 /// One visible column of the grid. Bound to its <see cref="ItemProperty"/> by
 /// <see cref="FieldName"/>; everything about the values (display text, foreign keys, converters,
 /// comparers, read-only-ness) is configured on the data-layer property, while the column owns the
-/// presentation (title, width, visibility, templates — the latter from M9 part 3 onward).
+/// presentation (title, width, visibility, templates) and the interaction gates
+/// (<see cref="AllowSort"/>; group/filter gates join with their features).
 /// </summary>
 public class Column : AvaloniaObject
 {
@@ -50,6 +51,12 @@ public class Column : AvaloniaObject
 
     public static readonly StyledProperty<string?> TooltipProperty =
         AvaloniaProperty.Register<Column, string?>(nameof(Tooltip));
+
+    public static readonly StyledProperty<bool> AllowSortProperty =
+        AvaloniaProperty.Register<Column, bool>(nameof(AllowSort), defaultValue: true);
+
+    public static readonly StyledProperty<int> SortingLevelProperty =
+        AvaloniaProperty.Register<Column, int>(nameof(SortingLevel), defaultValue: -1);
 
     /// <summary>The name of the item property this column shows. Case-insensitive.</summary>
     public string? FieldName
@@ -129,6 +136,24 @@ public class Column : AvaloniaObject
     {
         get => GetValue(TooltipProperty);
         set => SetValue(TooltipProperty, value);
+    }
+
+    /// <summary>Whether header clicks may sort by this column. The item property's own <see cref="ItemProperty.AllowSort"/> gate applies on top.</summary>
+    public bool AllowSort
+    {
+        get => GetValue(AllowSortProperty);
+        set => SetValue(AllowSortProperty, value);
+    }
+
+    /// <summary>
+    /// The column's sort level in the view's multi-sort (0 = primary), mirrored from the view
+    /// whenever its sort changes; -1 while unsorted. Headers render the level as a 1-based
+    /// order number next to the direction glyph. Managed by the grid — assignment is internal.
+    /// </summary>
+    public int SortingLevel
+    {
+        get => GetValue(SortingLevelProperty);
+        internal set => SetValue(SortingLevelProperty, value);
     }
 
     /// <summary>

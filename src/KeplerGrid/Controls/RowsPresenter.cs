@@ -74,11 +74,15 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     public IReadOnlyCollection<RowContainer> RealizedRows => _containers.Values;
 
     /// <summary>
-    /// Re-plans against the current provider: call when the row set changed without the provider
-    /// being replaced (items added, removed or reset on a live source).
+    /// Re-realizes the rows against the current provider: call when the row set changed without
+    /// the provider being replaced — items added, removed, reordered, or a reset (a sort or
+    /// filter change remaps items onto indexes). A kept index can silently alias another item,
+    /// so the plan starts clean and the next measure realizes the visible window fresh.
     /// </summary>
     public void InvalidateRows()
     {
+        ReleaseAll();
+        Offset = Offset;   // re-coerce against the new extent (a shrunken row set)
         InvalidateMeasure();
         RaiseScrollInvalidated(EventArgs.Empty);
     }

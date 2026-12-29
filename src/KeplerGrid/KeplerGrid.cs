@@ -45,6 +45,9 @@ public class KeplerGrid : TemplatedControl
     public static readonly StyledProperty<int> FixedColumnCountProperty =
         AvaloniaProperty.Register<KeplerGrid, int>(nameof(FixedColumnCount), defaultValue: 0);
 
+    public static readonly StyledProperty<bool> ShowSortIndexProperty =
+        AvaloniaProperty.Register<KeplerGrid, bool>(nameof(ShowSortIndex), defaultValue: true);
+
     static KeplerGrid()
     {
         IControlTemplate template = new FuncControlTemplate<KeplerGrid>((parent, nameScope) =>
@@ -58,6 +61,7 @@ public class KeplerGrid : TemplatedControl
 
             manager.Bind(Control.IsVisibleProperty, parent.GetObservable(ShowColumnManagerProperty));
             headers.Bind(ColumnLayoutPanel.FixedColumnCountProperty, parent.GetObservable(FixedColumnCountProperty));
+            headers.Bind(HeadersPresenter.ShowSortIndexProperty, parent.GetObservable(ShowSortIndexProperty));
             rows.Bind(ColumnLayoutPanel.FixedColumnCountProperty, parent.GetObservable(FixedColumnCountProperty));
 
             // Each surface renders inside a clipping viewport; the surfaces themselves carry the
@@ -88,6 +92,7 @@ public class KeplerGrid : TemplatedControl
     private const double RowsPerWheelStep = 3;
 
     private DataGridCollectionView _view = new(null);
+    private DataGridCollectionView? _sortHookedView;
     private bool _refreshingColumns;
     private IRowProvider? _provider;
     private RowsPresenter? _rowsPresenter;
@@ -98,6 +103,8 @@ public class KeplerGrid : TemplatedControl
     public KeplerGrid()
     {
         Columns.CollectionChanged += (_, _) => RefreshColumns();
+        HookSortNotifications(_view);
+        _view.CollectionChanged += OnViewItemsChanged;
     }
 
     /// <summary>The items the grid displays. A <see cref="DataGridCollectionView"/> is used directly; anything else is wrapped in one.</summary>
@@ -126,6 +133,13 @@ public class KeplerGrid : TemplatedControl
     {
         get => GetValue(FixedColumnCountProperty);
         set => SetValue(FixedColumnCountProperty, value);
+    }
+
+    /// <summary>Whether sorted headers show their 1-based sort order number next to the direction glyph.</summary>
+    public bool ShowSortIndex
+    {
+        get => GetValue(ShowSortIndexProperty);
+        set => SetValue(ShowSortIndexProperty, value);
     }
 
     /// <summary>The visible columns, in display order.</summary>
@@ -191,6 +205,7 @@ public class KeplerGrid : TemplatedControl
         if (_headersPresenter is not null)
         {
             _headersPresenter.Columns = Columns;
+            _headersPresenter.View = _view;
             _headersPresenter.PropertyChanged -= OnSurfacePropertyChanged;
             _headersPresenter.PropertyChanged += OnSurfacePropertyChanged;
             SyncHeaderOffset();
@@ -264,9 +279,12 @@ public class KeplerGrid : TemplatedControl
     private void RebindView(IEnumerable? source)
     {
         _view.ItemProperties.CollectionChanged -= OnItemPropertiesChanged;
+        _view.CollectionChanged -= OnViewItemsChanged;
 
         _view = source as DataGridCollectionView ?? new DataGridCollectionView(source);
         _view.ItemProperties.CollectionChanged += OnItemPropertiesChanged;
+        _view.CollectionChanged += OnViewItemsChanged;
+        HookSortNotifications(_view);
 
         _provider = new ViewRowProvider(_view);
         if (_rowsPresenter is not null)
@@ -275,10 +293,49 @@ public class KeplerGrid : TemplatedControl
             _rowsPresenter.Columns = Columns;
         }
 
+        if (_headersPresenter is not null)
+        {
+            _headersPresenter.View = _view;
+        }
+
         RefreshColumns();
     }
 
+    /// <summary>
+    /// Follows the view's sort criteria so every change — from header clicks, programmatic
+    /// edits or a view passed in already sorted — mirrors into the columns' SortingLevel.
+    /// Touching SortDescriptions materializes the lazily created collection.
+    /// </summary>
+    private void HookSortNotifications(DataGridCollectionView view)
+    {
+        if (_sortHookedView is not null)
+        {
+            _sortHookedView.SortDescriptions.CollectionChanged -= OnViewSortChanged;
+        }
+
+        view.SortDescriptions.CollectionChanged += OnViewSortChanged;
+        _sortHookedView = view;
+    }
+
+    private void OnViewSortChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshSortLevels();
+
+    /// <summary>Mirrors the view's sort index into each column's <see cref="Column.SortingLevel"/>.</summary>
+    private void RefreshSortLevels()
+    {
+        foreach (var column in Columns)
+        {
+            column.SortingLevel = _view.SortIndex[column.FieldName ?? string.Empty];
+        }
+    }
+
     private void OnItemPropertiesChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshColumns();
+
+    /// <summary>
+    /// The view's items changed under the grid (an edit on a live source, a sort or filter
+    /// reset): the rows surface re-realizes, since kept indexes can alias other items.
+    /// </summary>
+    private void OnViewItemsChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        _rowsPresenter?.InvalidateRows();
 
     /// <summary>Auto-generates columns (when allowed) and resolves every column's <see cref="Column.ItemProperty"/>.</summary>
     private void RefreshColumns()
@@ -302,6 +359,10 @@ public class KeplerGrid : TemplatedControl
                     ? null
                     : _view.ItemProperties[column.FieldName];
             }
+
+            // Columns that joined while a sort was already in place (auto-generation after a
+            // view swap, explicit columns added later) need their SortingLevel initialized.
+            RefreshSortLevels();
         }
         finally
         {

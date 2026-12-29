@@ -193,6 +193,7 @@ public sealed partial class DataGridCollectionView
         if (e.Cancel) return;
 
         SetExpanded(group, true);
+        GroupsChanged?.Invoke(this, EventArgs.Empty);   // the visible walk changes with the expansion
     }
 
     public void CollapseGroup(Group group)
@@ -205,6 +206,7 @@ public sealed partial class DataGridCollectionView
         if (e.Cancel) return;
 
         SetExpanded(group, false);
+        GroupsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public void ToggleGroupExpansion(Group group)
@@ -216,11 +218,13 @@ public sealed partial class DataGridCollectionView
     public void ExpandAllGroups()
     {
         foreach (var g in EnumerateAll(_rootGroup)) SetExpanded(g, true);
+        GroupsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public void CollapseAllGroups()
     {
         foreach (var g in EnumerateAll(_rootGroup)) SetExpanded(g, false);
+        GroupsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void SetExpanded(Group group, bool expanded)

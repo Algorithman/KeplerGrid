@@ -301,6 +301,82 @@ public class GroupingUiTests
         Assert.Equal("City", grid.GroupDescriptions.Single().PropertyName);
     }
 
+    // ---- Keyboard navigation walks the visible rows -------------------------------------------
+
+    private void Press(KeplerGrid grid, Window window, Key key, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        grid.Focus();
+        window.KeyPress(key, modifiers, PhysicalKey.None, null);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    [AvaloniaFact]
+    public void Down_moves_through_the_visible_rows_in_walk_order()
+    {
+        var grid = Grid(People());
+        var window = Host(grid);
+
+        // The walk nests key-sorted groups, so its order (Amsterdam's Chen, then Berlin's
+        // Anna/Bob/Dana) differs from the flat view order.
+        Press(grid, window, Key.Down);
+        Assert.Equal("Chen", Assert.IsType<GroupPerson>(grid.CurrentItem).Name);
+
+        Press(grid, window, Key.Down);
+        Assert.Equal("Anna", Assert.IsType<GroupPerson>(grid.CurrentItem).Name);   // not view order's "Anna first" accident — the walk continues Berlin
+
+        Press(grid, window, Key.Down);
+        Assert.Equal("Bob", Assert.IsType<GroupPerson>(grid.CurrentItem).Name);
+    }
+
+    [AvaloniaFact]
+    public void Collapsed_groups_are_skipped_and_a_fully_collapsed_grid_does_not_move()
+    {
+        var grid = Grid(People(), initiallyExpanded: false);
+        var window = Host(grid);
+
+        Press(grid, window, Key.Down);
+        Assert.Null(grid.CurrentItem);   // everything is hidden: the key does nothing
+        Assert.Empty(grid.SelectedItems);
+
+        grid.View.ExpandGroup(grid.View.RootGroup.Children.Single(g => Equals(g.Key, "Amsterdam")));
+        Dispatcher.UIThread.RunJobs();
+
+        Press(grid, window, Key.Down);
+        Assert.Equal("Chen", Assert.IsType<GroupPerson>(grid.CurrentItem).Name);   // Amsterdam's member
+
+        Press(grid, window, Key.Down);
+        Assert.Equal("Chen", Assert.IsType<GroupPerson>(grid.CurrentItem).Name);   // Berlin is collapsed: no next visible item
+
+        Press(grid, window, Key.Up);
+        Assert.Equal("Chen", Assert.IsType<GroupPerson>(grid.CurrentItem).Name);   // no visible item upward either
+    }
+
+    [AvaloniaFact]
+    public void Home_and_End_target_the_visible_ends()
+    {
+        var grid = Grid(People());
+        grid.View.CollapseGroup(grid.View.RootGroup.Children.Single(g => Equals(g.Key, "Amsterdam")));
+        var window = Host(grid);
+
+        Press(grid, window, Key.End);
+        Assert.Equal("Dana", Assert.IsType<GroupPerson>(grid.CurrentItem).Name);   // Berlin's last member
+
+        Press(grid, window, Key.Home);
+        Assert.Equal("Anna", Assert.IsType<GroupPerson>(grid.CurrentItem).Name);   // the first visible item
+    }
+
+    [AvaloniaFact]
+    public void Shift_down_selects_only_the_visible_members()
+    {
+        var grid = Grid(People());
+        var window = Host(grid);
+
+        Press(grid, window, Key.Down);                          // Chen (Amsterdam)
+        Press(grid, window, Key.Down, RawInputModifiers.Shift); // Anna (Berlin)
+
+        Assert.Equal(["Anna", "Chen"], Selected(grid));   // Bob, sitting between them in view order, is not in the visual span
+    }
+
     [AvaloniaFact]
     public void Ungrouping_backfills_the_plain_rows()
     {

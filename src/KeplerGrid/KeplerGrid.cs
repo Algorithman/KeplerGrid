@@ -931,31 +931,35 @@ public class KeplerGrid : TemplatedControl
         }
 
         // With no currency yet, the first key places it on the starting position (the
-        // selection's first row, else the top-left) instead of moving off it.
+        // selection's first row, else the top-left) instead of moving off it. Vertical
+        // movement walks the VISIBLE rows — grouping interleave headers and hide collapsed
+        // members, so flat view indexes would jump the currency out of sight.
         var hadCurrent = _currentIndex >= 0;
-        var row = hadCurrent ? _currentIndex : InitialCurrentRow();
         var column = CurrentColumnIndex >= 0 ? CurrentColumnIndex : 0;
         var columnCount = Columns.Count;
         var pageRows = Math.Max(1, (int)((_rowsPresenter?.Viewport.Height ?? 0) / (_rowsPresenter?.RowHeight ?? 1)));
+        var rowDelta = 0;
+        var toStart = false;
+        var toEnd = false;
 
         switch (key)
         {
-            case Key.Up: row = hadCurrent ? row - 1 : row; break;
-            case Key.Down: row = hadCurrent ? row + 1 : row; break;
-            case Key.PageUp: row = hadCurrent ? row - pageRows : row; break;
-            case Key.PageDown: row = hadCurrent ? row + pageRows : row; break;
+            case Key.Up: rowDelta = -1; break;
+            case Key.Down: rowDelta = 1; break;
+            case Key.PageUp: rowDelta = -pageRows; break;
+            case Key.PageDown: rowDelta = pageRows; break;
             case Key.Home:
-                row = 0;
+                toStart = true;
                 column = 0;
                 break;
             case Key.End:
-                row = _view.Count - 1;
+                toEnd = true;
                 column = columnCount - 1;
                 break;
             case Key.Left: column = hadCurrent ? Math.Max(0, column - 1) : 0; break;
             case Key.Right: column = hadCurrent ? Math.Min(columnCount - 1, column + 1) : 0; break;
             case Key.Tab:
-                // Tab wraps like a spreadsheet: past the last column into the next row.
+                // Tab wraps like a spreadsheet: past the last column into the next visible row.
                 if (hadCurrent)
                 {
                     if ((modifiers & KeyModifiers.Shift) != 0)
@@ -964,7 +968,7 @@ public class KeplerGrid : TemplatedControl
                         if (column < 0)
                         {
                             column = columnCount - 1;
-                            row -= 1;
+                            rowDelta = -1;
                         }
                     }
                     else
@@ -973,7 +977,7 @@ public class KeplerGrid : TemplatedControl
                         if (column >= columnCount)
                         {
                             column = 0;
-                            row += 1;
+                            rowDelta = 1;
                         }
                     }
                 }
@@ -983,7 +987,50 @@ public class KeplerGrid : TemplatedControl
                 return false;
         }
 
-        row = Math.Clamp(row, 0, _view.Count - 1);
+        int row;
+        if (toStart || toEnd)
+        {
+            var target = toStart ? FirstVisibleItemRow() : LastVisibleItemRow();
+            if (target is not { } visual)
+            {
+                return true;   // no visible items at all (every group collapsed): the key does nothing
+            }
+
+            row = ItemRowToViewIndex(visual);
+        }
+        else
+        {
+            int? start;
+            if (hadCurrent)
+            {
+                start = CurrentVisualRow(true, rowDelta);
+            }
+            else
+            {
+                // The first key places the currency on the selected row when it is visible,
+                // else on the first (moving down) or last (moving up) visible item.
+                var selected = _selection.FirstSelectedRowIndex;
+                start = selected >= 0 && _provider?.GetVisualRow(selected) is { } selectedVisual
+                    ? selectedVisual
+                    : rowDelta < 0
+                        ? LastVisibleItemRow()
+                        : FirstVisibleItemRow();
+            }
+
+            if (start is not { } startVisual)
+            {
+                return true;
+            }
+
+            var viewIndex = ResolveItemRow(hadCurrent ? startVisual + rowDelta : startVisual, rowDelta);
+            if (viewIndex is not { } viewRow)
+            {
+                return true;   // no visible item in the travel direction
+            }
+
+            row = viewRow;
+        }
+
         var cellColumn = behavior == NavigationBehavior.RowOnly ? -1 : Math.Clamp(column, 0, columnCount - 1);
         var anchor = _navigationAnchor ?? (row, cellColumn);
         var isShift = (modifiers & KeyModifiers.Shift) != 0;
@@ -1020,8 +1067,87 @@ public class KeplerGrid : TemplatedControl
         return true;
     }
 
-    /// <summary>The row a first navigation key starts from: the selection's first row, else the top.</summary>
-    private int InitialCurrentRow() => _selection.FirstSelectedRowIndex >= 0 ? _selection.FirstSelectedRowIndex : 0;
+    // ---- Visible-walk navigation --------------------------------------------------------------
+
+    /// <summary>The flattened walk the rows surface renders; <see langword="null"/> when ungrouped.</summary>
+    private IReadOnlyList<Data.GroupRow>? _flatRows;
+
+    private int WalkRowCount() => _flatRows?.Count ?? _view.Count;
+
+    private bool IsItemRow(int visual) => _flatRows is null || (_flatRows[visual].IsItem && _flatRows[visual].Item is not null);
+
+    private int ItemRowToViewIndex(int visual) => _flatRows is null ? visual : _provider?.GetItemIndex(visual) ?? -1;
+
+    /// <summary>The first visible item row of the walk, or <see langword="null"/> when none exists (all groups collapsed).</summary>
+    private int? FirstVisibleItemRow()
+    {
+        for (var i = 0; i < WalkRowCount(); i++)
+        {
+            if (IsItemRow(i))
+            {
+                return i;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The last visible item row of the walk, or <see langword="null"/> when none exists.</summary>
+    private int? LastVisibleItemRow()
+    {
+        for (var i = WalkRowCount() - 1; i >= 0; i--)
+        {
+            if (IsItemRow(i))
+            {
+                return i;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The visual row the keyboard moves from: the current item's row, or — when the currency
+    /// is unset or its item is hidden inside a collapsed group — the first (moving down) or
+    /// last (moving up) visible item.
+    /// </summary>
+    private int? CurrentVisualRow(bool hadCurrent, int delta)
+    {
+        if (hadCurrent && _provider?.GetVisualRow(_currentIndex) is { } visual)
+        {
+            return visual;
+        }
+
+        return delta < 0 ? LastVisibleItemRow() : FirstVisibleItemRow();
+    }
+
+    /// <summary>
+    /// Resolves a walked position to a view item index, skipping group rows in the travel
+    /// direction. <see langword="null"/> when the walk holds no visible item that way.
+    /// </summary>
+    private int? ResolveItemRow(int visual, int delta)
+    {
+        var count = WalkRowCount();
+        if (count == 0)
+        {
+            return null;
+        }
+
+        var index = Math.Clamp(visual, 0, count - 1);
+        var step = delta >= 0 ? 1 : -1;
+        while (index >= 0 && index < count && !IsItemRow(index))
+        {
+            index += step;
+        }
+
+        if (index < 0 || index >= count)
+        {
+            return null;
+        }
+
+        var viewIndex = ItemRowToViewIndex(index);
+        return viewIndex >= 0 ? viewIndex : null;
+    }
 
     /// <summary>Whether the current selection spans more than one row (or cell) — the extended selection.</summary>
     private bool HasExtendedSelection =>
@@ -1029,22 +1155,45 @@ public class KeplerGrid : TemplatedControl
             ? _selection.Rows.Count > 1 || _selection.Rows.Any(r => r.Count > 1)
             : _selection.Cells.Count > 1 || _selection.Cells.Any(c => c.Rows.Count > 1 || c.Columns.Count > 1);
 
-    /// <summary>Shift-move: the selection becomes the anchor-to-current range (rows, or the cell rectangle).</summary>
+    /// <summary>
+    /// Shift-move: the selection becomes the anchor-to-current span. Rows select the VISIBLE
+    /// items between the two (collapsed groups' hidden members in view space are not part of
+    /// the visual span); cells build the anchor-to-current rectangle.
+    /// </summary>
     private void ExtendSelectionTo(int row, int column, (int Row, int Column) anchor)
     {
         var reason = SelectionReason.Keyboard;
-        if (SelectionUnit == SelectionUnit.Row || column < 0 || anchor.Column < 0)
-        {
-            _selection.ReplaceRows(new IndexRange(Math.Min(anchor.Row, row), Math.Max(anchor.Row, row)), reason);
-        }
-        else
+        if (SelectionUnit == SelectionUnit.Cell && column >= 0 && anchor.Column >= 0)
         {
             _selection.ReplaceCells(
                 new CellRange(
                     new IndexRange(Math.Min(anchor.Row, row), Math.Max(anchor.Row, row)),
                     new IndexRange(Math.Min(anchor.Column, column), Math.Max(anchor.Column, column))),
                 reason);
+            return;
         }
+
+        var anchorVisual = _provider?.GetVisualRow(anchor.Row);
+        var targetVisual = _provider?.GetVisualRow(row);
+        if (anchorVisual is not { } from || targetVisual is not { } to)
+        {
+            // The anchor or the target is hidden (collapsed): fall back to the view span.
+            _selection.ReplaceRows(new IndexRange(Math.Min(anchor.Row, row), Math.Max(anchor.Row, row)), reason);
+            return;
+        }
+
+        var lo = Math.Min(from, to);
+        var hi = Math.Max(from, to);
+        List<IndexRange> indexes = new();
+        for (var i = lo; i <= hi; i++)
+        {
+            if (IsItemRow(i) && _provider?.GetItemIndex(i) is { } viewIndex)
+            {
+                indexes.Add(new IndexRange(viewIndex, viewIndex));
+            }
+        }
+
+        _selection.ReplaceRows(SelectionModel.NormalizeRowRanges(indexes), reason);
     }
 
     /// <summary>Plain move: the selection collapses onto the current row (or cell).</summary>
@@ -1333,11 +1482,7 @@ public class KeplerGrid : TemplatedControl
             return;
         }
 
-        viewProvider.GroupToggleRequested = group =>
-        {
-            _view.ToggleGroupExpansion(group);
-            RebuildVisibleRows();
-        };
+        viewProvider.GroupToggleRequested = _view.ToggleGroupExpansion;   // the raised GroupsChanged rebuilds the walk
         viewProvider.GroupSelectionRequested = OnGroupSelectionRequested;
         viewProvider.GroupCoverage = GetGroupCoverage;
     }
@@ -1348,11 +1493,12 @@ public class KeplerGrid : TemplatedControl
     /// <summary>Rebuilds the flat display walk and re-realizes the rows surface against it.</summary>
     private void RebuildVisibleRows()
     {
+        _flatRows = _view.IsGrouped
+            ? _view.GetVisibleRows().Where(r => !r.IsGroupFooter).ToList()
+            : null;
         if (_provider is ViewRowProvider viewProvider)
         {
-            viewProvider.SetFlatRows(_view.IsGrouped
-                ? _view.GetVisibleRows().Where(r => !r.IsGroupFooter).ToList()
-                : null);
+            viewProvider.SetFlatRows(_flatRows);
         }
 
         _rowsPresenter?.InvalidateRows();

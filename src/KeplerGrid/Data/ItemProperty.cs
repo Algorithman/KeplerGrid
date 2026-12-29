@@ -266,11 +266,31 @@ public sealed record ItemProperty
         return values;
     }
 
-    /// <summary>Projects a value to display text using <see cref="DisplayTextConverter"/>, then <see cref="Converter"/>, then <see cref="object.ToString"/>.</summary>
+    /// <summary>
+    /// Lookup for a key property: lets the column show a display value (a name) while storing,
+    /// filtering and grouping on the key. <see langword="null"/> when the property is not a foreign key.
+    /// </summary>
+    public ForeignKeyConfiguration? ForeignKeyConfiguration { get; set; }
+
+    /// <summary>
+    /// Projects a value to the text the user sees: <see cref="DisplayTextConverter"/>, then the
+    /// foreign-key display value, then <see cref="Converter"/>, then <see cref="object.ToString"/>.
+    /// Every text-based feature (text criteria, search, distinct-value checklist, group headers)
+    /// goes through here, so what is filtered is what is shown.
+    /// </summary>
     public string? GetDisplayText(object? value)
     {
         if (value is null) return null;
         if (DisplayTextConverter is not null) return DisplayTextConverter(value);
+
+        if (ForeignKeyConfiguration is { } fk)
+        {
+            // A known key shows its display value; an unknown key falls back to the raw value so
+            // the user still sees something meaningful (the key itself).
+            var display = fk.GetDisplayValue(value);
+            if (display is not null) return display.ToString();
+        }
+
         if (Converter is not null) return Converter.Convert(value, ConverterCulture)?.ToString();
         return value.ToString();
     }

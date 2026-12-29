@@ -1,33 +1,33 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:kg="clr-namespace:KeplerGrid;assembly=KeplerGrid"
         x:Class="KeplerGrid.Demo.MainWindow"
         Title="KeplerGrid Demo"
-        Width="1000" Height="640">
+        Width="1100" Height="720">
 
-    <Grid RowDefinitions="Auto,*">
+    <Grid RowDefinitions="Auto,*,Auto" Margin="8">
 
-        <TextBlock Grid.Row="0"
-                   Margin="16,12"
-                   FontSize="22"
-                   FontWeight="SemiBold"
-                   Text="KeplerGrid Demo" />
+        <WrapPanel Grid.Row="0" VerticalAlignment="Center" Margin="0,0,0,8">
+            <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,16,0">
+                <TextBlock VerticalAlignment="Center" Text="Select:" />
+                <RadioButton x:Name="UnitRows" Content="Rows" GroupName="Unit" IsChecked="True" IsCheckedChanged="OnUnitChanged" />
+                <RadioButton x:Name="UnitCells" Content="Cells" GroupName="Unit" IsCheckedChanged="OnUnitChanged" />
+            </StackPanel>
+            <CheckBox x:Name="SingleModeCheck" Content="Single" Margin="0,0,16,0" IsCheckedChanged="OnModeChanged" />
+            <CheckBox x:Name="ManagerCheck" Content="Column manager" Margin="0,0,16,0" IsCheckedChanged="OnManagerChanged" />
+            <CheckBox x:Name="FreezeCheck" Content="Freeze first column" Margin="0,0,16,0" IsCheckedChanged="OnFreezeChanged" />
+            <CheckBox x:Name="SortIndexCheck" Content="Sort numbers" IsChecked="True" Margin="0,0,16,0" IsCheckedChanged="OnSortIndexChanged" />
+            <TextBlock VerticalAlignment="Center" Opacity="0.7"
+                       Text="Click a header to sort (additive) — click, Ctrl, Shift or drag to select." />
+        </WrapPanel>
 
         <Border Grid.Row="1"
-                Margin="16,0,16,16"
-                CornerRadius="8"
                 BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
                 BorderThickness="1">
-            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
-                <TextBlock FontSize="16"
-                           TextAlignment="Center"
-                           TextWrapping="Wrap"
-                           Text="M0 · Scaffolding — the grid arrives with M9 (view foundation)." />
-                <TextBlock Margin="0,8,0,0"
-                           Opacity="0.7"
-                           TextAlignment="Center"
-                           Text="Data-layer milestones M1–M8 are headless; see ROADMAP.md." />
-            </StackPanel>
+            <kg:KeplerGrid x:Name="Grid" ShowSortIndex="True" />
         </Border>
+
+        <TextBlock x:Name="Status" Grid.Row="2" Margin="0,8,0,0" Opacity="0.8" />
 
     </Grid>
 

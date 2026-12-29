@@ -335,6 +335,8 @@ public class HeadersPresenter : ColumnLayoutPanel
 
             header.RegionX = isFixed ? slot.X : slot.X - _fixedWidth - Offset.X;
             header.RegionWidth = slot.Width;
+            header.LeftNeighbor = index > 0 ? _slots[index - 1].Column : null;
+            header.LeftNeighborWidth = index > 0 ? _slots[index - 1].Width : 0;
         }
 
         // Freshly realized headers pick up the current sort state; already realized ones are

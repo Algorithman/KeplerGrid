@@ -115,6 +115,7 @@ public class KeplerGrid : TemplatedControl
     public KeplerGrid()
     {
         _selectedItems = new SelectedItemList(this);
+        Focusable = true;
         Columns.CollectionChanged += (_, _) => RefreshColumns();
         HookSortNotifications(_view);
         _view.CollectionChanged += OnViewItemsChanged;
@@ -389,6 +390,22 @@ public class KeplerGrid : TemplatedControl
         {
             AdoptSelectedItemsSource(change.NewValue as IEnumerable);
         }
+        else if (change.Property == SelectionModeProperty && _rowsPresenter is not null)
+        {
+            _rowsPresenter.SelectionMode = SelectionMode;
+        }
+    }
+
+    /// <summary>Ctrl+A selects everything; the rest of the keyboard comes with currency (navigation).</summary>
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+
+        if (e.Key == Key.A && (e.KeyModifiers & KeyModifiers.Control) != 0)
+        {
+            SelectAll();
+            e.Handled = true;
+        }
     }
 
     protected override void OnApplyTemplate(TemplateAppliedEventArgs e)
@@ -420,6 +437,7 @@ public class KeplerGrid : TemplatedControl
             _rowsPresenter.Columns = Columns;
             _rowsPresenter.Selection = _selection;
             _rowsPresenter.SelectionUnit = SelectionUnit;
+            _rowsPresenter.SelectionMode = SelectionMode;
             _rowsPresenter.PropertyChanged -= OnSurfacePropertyChanged;
             _rowsPresenter.PropertyChanged += OnSurfacePropertyChanged;
         }

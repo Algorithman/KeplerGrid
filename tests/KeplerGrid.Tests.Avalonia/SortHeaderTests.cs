@@ -170,10 +170,10 @@ public class SortHeaderTests
         var grid = Grid();
         var window = Host(grid);
 
-        var start = HeaderPoint(window, Header(grid, "F0"), x: 3);   // inside the left grip
+        var start = HeaderPoint(window, Header(grid, "F0"), x: 97);   // inside the right grip
         window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
-        window.MouseMove(start + new Point(40, 0), RawInputModifiers.None);
-        window.MouseUp(start + new Point(40, 0), MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(start + new Point(-40, 0), RawInputModifiers.None);
+        window.MouseUp(start + new Point(-40, 0), MouseButton.Left, RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();
 
         Assert.Empty(grid.View.SortDescriptions);

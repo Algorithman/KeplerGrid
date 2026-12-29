@@ -13,9 +13,9 @@ using Xunit;
 namespace KeplerGrid.Tests.Avalonia;
 
 /// <summary>
-/// Header resize grips: dragging either edge resizes its column through synthetic pointer
-/// input — star widths convert to absolute pixels, Min/MaxWidth clamp the drag, and the
-/// relayout reaches headers and cells.
+/// Header resize grips: the grips are boundary splitters — the right grip resizes its own
+/// column, the left grip the left neighbor (inert on the first column). Star widths convert
+/// to absolute pixels, Min/MaxWidth clamp the drag, and the relayout reaches headers and cells.
 /// </summary>
 public class ColumnResizeTests
 {
@@ -80,12 +80,13 @@ public class ColumnResizeTests
     }
 
     [AvaloniaFact]
-    public void Dragging_the_left_grip_drags_the_left_boundary()
+    public void Dragging_the_left_grip_resizes_the_neighbor_on_the_left()
     {
         var grid = GridWithColumns(new Column { FieldName = "Name" }, new Column { FieldName = "Age" });
         grid.ItemsSource = People();
         var window = Host(grid);
 
+        // Age's left grip sits on Name's right boundary: dragging it right grows Name.
         var grip = GripPoint(window, Header(grid, "Age"), rightEdge: false);
 
         window.MouseDown(grip, MouseButton.Left, RawInputModifiers.None);
@@ -93,38 +94,80 @@ public class ColumnResizeTests
         window.MouseUp(Drag(grip, 40), MouseButton.Left, RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();
 
-        Assert.Equal(new GridLength(160), grid.Columns["Age"]!.Width);
-        Assert.Equal(new GridLength(1, GridUnitType.Star), grid.Columns["Name"]!.Width);
+        Assert.Equal(new GridLength(240), grid.Columns["Name"]!.Width);   // the neighbor was resized
+        Assert.Equal(new GridLength(1, GridUnitType.Star), grid.Columns["Age"]!.Width);   // Age keeps its star
 
         var row = grid.Rows!.RealizedRows.Single(r => r.Index == 0);
-        Assert.Equal(160, Cell(row, "Age").Bounds.Width);
-        Assert.Equal(240, Cell(row, "Name").Bounds.Width);     // the star absorbs the remainder
+        Assert.Equal(240, Cell(row, "Name").Bounds.Width);
+        Assert.Equal(160, Cell(row, "Age").Bounds.Width);      // the star absorbs the remainder
+    }
+
+    [AvaloniaFact]
+    public void Dragging_a_left_grip_left_shrinks_the_neighbor()
+    {
+        var grid = GridWithColumns(
+            new Column { FieldName = "Name", Width = new GridLength(150) },
+            new Column { FieldName = "Age", Width = new GridLength(150) });
+        grid.ItemsSource = People();
+        var window = Host(grid);
+
+        // The reported bug: grabbing the thumb between the columns and dragging left made the
+        // column on the RIGHT grow; it must shrink the column on the LEFT instead.
+        var grip = GripPoint(window, Header(grid, "Age"), rightEdge: false);
+
+        window.MouseDown(grip, MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(Drag(grip, -40), RawInputModifiers.None);
+        window.MouseUp(Drag(grip, -40), MouseButton.Left, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(new GridLength(110), grid.Columns["Name"]!.Width);
+        Assert.Equal(new GridLength(150), grid.Columns["Age"]!.Width);
+    }
+
+    [AvaloniaFact]
+    public void The_first_column_left_grip_is_inert()
+    {
+        var grid = GridWithColumns(new Column { FieldName = "Name" }, new Column { FieldName = "Age" });
+        grid.ItemsSource = People();
+        var window = Host(grid);
+
+        var grip = GripPoint(window, Header(grid, "Name"), rightEdge: false);
+
+        window.MouseDown(grip, MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(Drag(grip, 40), RawInputModifiers.None);
+        window.MouseUp(Drag(grip, 40), MouseButton.Left, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(new GridLength(1, GridUnitType.Star), grid.Columns["Name"]!.Width);
+        var row = grid.Rows!.RealizedRows.Single(r => r.Index == 0);
+        Assert.Equal(200, Cell(row, "Name").Bounds.Width);   // untouched share of the two stars
     }
 
     [AvaloniaFact]
     public void Resizing_clamps_to_the_column_min_and_max_width()
     {
         var grid = GridWithColumns(
-            new Column { FieldName = "Name", MaxWidth = 250 },
-            new Column { FieldName = "Age", MinWidth = 150 });
+            new Column { FieldName = "Name", MinWidth = 150, MaxWidth = 250 },
+            new Column { FieldName = "Age" });
         grid.ItemsSource = People();
         var window = Host(grid);
 
+        // Age's left grip drags Name's right boundary below Name's minimum:
         var ageLeftGrip = GripPoint(window, Header(grid, "Age"), rightEdge: false);
         window.MouseDown(ageLeftGrip, MouseButton.Left, RawInputModifiers.None);
-        window.MouseMove(Drag(ageLeftGrip, 100), RawInputModifiers.None);   // wants Age = 100 < min 150
-        window.MouseUp(Drag(ageLeftGrip, 100), MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(Drag(ageLeftGrip, -100), RawInputModifiers.None);   // wants Name = 100 < min 150
+        window.MouseUp(Drag(ageLeftGrip, -100), MouseButton.Left, RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();
 
-        Assert.Equal(new GridLength(150), grid.Columns["Age"]!.Width);      // clamped to the minimum
+        Assert.Equal(new GridLength(150), grid.Columns["Name"]!.Width);      // clamped to the minimum
         var row = grid.Rows!.RealizedRows.Single(r => r.Index == 0);
-        Assert.Equal(150, Cell(row, "Age").Bounds.Width);
-        Assert.Equal(250, Cell(row, "Name").Bounds.Width);                  // the star absorbs the rest
+        Assert.Equal(150, Cell(row, "Name").Bounds.Width);
+        Assert.Equal(250, Cell(row, "Age").Bounds.Width);                  // the star absorbs the rest
 
         var nameRightGrip = GripPoint(window, Header(grid, "Name"), rightEdge: true);
         window.MouseDown(nameRightGrip, MouseButton.Left, RawInputModifiers.None);
-        window.MouseMove(Drag(nameRightGrip, 100), RawInputModifiers.None); // wants Name = 350 > max 250
-        window.MouseUp(Drag(nameRightGrip, 100), MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(Drag(nameRightGrip, 150), RawInputModifiers.None); // wants Name = 300 > max 250
+        window.MouseUp(Drag(nameRightGrip, 150), MouseButton.Left, RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();
 
         Assert.Equal(new GridLength(250), grid.Columns["Name"]!.Width);     // clamped to the maximum

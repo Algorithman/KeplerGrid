@@ -4,7 +4,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Threading;
 using KeplerGrid;
 
 namespace KeplerGrid.Controls;
@@ -16,6 +18,12 @@ namespace KeplerGrid.Controls;
 /// (<see cref="CellPools"/>). Rows have a uniform <see cref="RowHeight"/>; scrolling is logical
 /// (<see cref="ILogicalScrollable"/>), so a <see cref="ScrollViewer"/> moves the window without
 /// ever laying out uncounted rows.
+/// <para>
+/// The surface also owns the selection gestures over its rows: a plain click selects (replaces
+/// in both modes), Ctrl+click toggles, Shift+click selects the anchored range, and dragging
+/// rubber-bands the anchor forward with auto-scroll at the viewport edges. The grid relays the
+/// selection mode in; the keyboard shortcuts (Ctrl+A) stay on the grid.
+/// </para>
 /// </summary>
 public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 {
@@ -41,6 +49,11 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     public RowsPresenter()
     {
         EffectiveViewportChanged += OnEffectiveViewportChanged;
+
+        PointerPressed += OnPointerPressed;
+        PointerMoved += OnPointerMoved;
+        PointerReleased += OnPointerReleased;
+        PointerCaptureLost += OnPointerCaptureLost;
     }
 
     /// <summary>Supplies the rows: how many there are, what each shows, and how containers are populated.</summary>
@@ -91,6 +104,296 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     internal SelectionModel? Selection { get; set; }
 
     internal SelectionUnit SelectionUnit { get; set; } = SelectionUnit.Row;
+
+    internal SelectionMode SelectionMode { get; set; } = SelectionMode.Extended;
+
+    /// <summary>The rows the rubber-band auto-scrolls by per tick at the viewport edges.</summary>
+    private const double AutoScrollRowsPerTick = 2;
+
+    /// <summary>Distance from the viewport edge (in pixels) inside which dragging auto-scrolls.</summary>
+    private const double AutoScrollMargin = 24;
+
+    private (int Row, int Column)? _pressAnchor;
+    private (int Row, int Column)? _selectionAnchor;   // where Shift extends from; moves with every non-shift selection
+    private (int Row, int Column)? _lastHit;
+    private bool _rubberBanding;
+    private Point _lastPointer;
+    private DispatcherTimer? _autoScrollTimer;   // null = off; -1 rows/tick = up, +1 = down
+
+    // ---- Selection gestures ------------------------------------------------------------------
+
+    private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(this);
+        if (!point.Properties.IsLeftButtonPressed || Selection is null || RowCount == 0)
+        {
+            return;
+        }
+
+        var hit = HitTest(e.GetPosition(this));
+        if (hit is not { } anchor)
+        {
+            return;
+        }
+
+        _pressAnchor = anchor;
+        _lastHit = anchor;
+        _lastPointer = e.GetPosition(this);
+        _rubberBanding = false;
+        _autoScrollTimer = null;
+
+        // Shift extends from the previous selection anchor; any other press moves it.
+        if ((e.KeyModifiers & KeyModifiers.Shift) == 0)
+        {
+            _selectionAnchor = anchor;
+        }
+
+        e.Pointer.Capture(this);
+        e.Handled = true;
+    }
+
+    private void OnPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_pressAnchor is not { } anchor || Selection is null)
+        {
+            return;
+        }
+
+        _lastPointer = e.GetPosition(this);
+        var hit = HitTest(_lastPointer);
+        _lastHit = hit ?? _lastHit;
+
+        // Shift and Ctrl modify on release; a plain press drag rubber-bands from the anchor.
+        var modifiers = e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift);
+        if (modifiers != 0)
+        {
+            return;
+        }
+
+        if (!_rubberBanding)
+        {
+            if (hit is null || (hit.Value.Row == anchor.Row && hit.Value.Column == anchor.Column))
+            {
+                return;
+            }
+
+            _rubberBanding = true;
+        }
+
+        ExtendRubberBand(anchor, _lastHit!.Value);
+        UpdateAutoScroll(_lastPointer.Y);
+        e.Handled = true;
+    }
+
+    private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_pressAnchor is not { } anchor)
+        {
+            return;
+        }
+
+        var hit = HitTest(e.GetPosition(this)) ?? _lastHit;
+        var modifiers = e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift);
+        var wasRubberBanding = _rubberBanding;
+        StopAutoScroll();
+        _rubberBanding = false;
+        _pressAnchor = null;
+        e.Pointer.Capture(null);
+
+        if (Selection is null)
+        {
+            return;
+        }
+
+        if (modifiers != 0 && hit is { } target)
+        {
+            ApplyModifiedClick(anchor, target, modifiers);
+        }
+        else if (!wasRubberBanding)
+        {
+            // A plain click replaces the selection in both modes.
+            ApplyClick(hit ?? anchor);
+        }
+    }
+
+    /// <summary>Shift extends from the selection anchor, Ctrl toggles (and moves the anchor); anything else replaces.</summary>
+    private void ApplyModifiedClick((int Row, int Column) anchor, (int Row, int Column) target, KeyModifiers modifiers)
+    {
+        var extended = SelectionMode == SelectionMode.Extended;
+        var reason = SelectionReason.PointerClick;
+
+        if (SelectionUnit == SelectionUnit.Row)
+        {
+            if (extended && (modifiers & KeyModifiers.Shift) != 0)
+            {
+                var from = _selectionAnchor?.Row ?? anchor.Row;
+                Selection!.ReplaceRows(new IndexRange(Math.Min(from, target.Row), Math.Max(from, target.Row)), reason);
+            }
+            else if (extended && (modifiers & KeyModifiers.Control) != 0)
+            {
+                Selection!.ToggleRow(target.Row, reason);
+                _selectionAnchor = target;
+            }
+            else
+            {
+                Selection!.ReplaceRows(target.Row, reason);
+            }
+        }
+        else
+        {
+            if (anchor.Column < 0 || target.Column < 0)
+            {
+                return;
+            }
+
+            if (extended && (modifiers & KeyModifiers.Shift) != 0)
+            {
+                var anchorCell = _selectionAnchor ?? anchor;
+                Selection!.ReplaceCells(
+                    new CellRange(
+                        new IndexRange(Math.Min(anchorCell.Row, target.Row), Math.Max(anchorCell.Row, target.Row)),
+                        new IndexRange(Math.Min(anchorCell.Column, target.Column), Math.Max(anchorCell.Column, target.Column))),
+                    reason);
+            }
+            else if (extended && (modifiers & KeyModifiers.Control) != 0)
+            {
+                Selection!.ToggleCell(target.Row, target.Column, reason);
+                _selectionAnchor = target;
+            }
+            else
+            {
+                Selection!.ReplaceCells(new CellRange(target.Row, target.Column), reason);
+            }
+        }
+    }
+
+    private void OnPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        _pressAnchor = null;
+        _rubberBanding = false;
+        StopAutoScroll();
+    }
+
+    /// <summary>The row/column under a presenter-local point; the row must exist, the column only when over a slot.</summary>
+    private (int Row, int Column)? HitTest(Point position)
+    {
+        if (RowHeight <= 0 || position.Y < 0)
+        {
+            return null;
+        }
+
+        var row = (int)(position.Y / RowHeight);
+        if (row >= RowCount)
+        {
+            return null;
+        }
+
+        var column = ColumnAt(position.X);
+        return (row, column ?? -1);
+    }
+
+    /// <summary>The column collection index of the slot under logical <paramref name="x"/>, or <see langword="null"/>.</summary>
+    private int? ColumnAt(double x)
+    {
+        var logical = x < _fixedWidth ? x : x + Offset.X;
+        foreach (var slot in _slots)
+        {
+            if (logical >= slot.X && logical < slot.X + slot.Width)
+            {
+                return Columns?.IndexOf(slot.Column) ?? -1;
+            }
+        }
+
+        return null;
+    }
+
+    private void ApplyClick((int Row, int Column) hit)
+    {
+        if (SelectionUnit == SelectionUnit.Row)
+        {
+            Selection!.ReplaceRows(hit.Row, SelectionReason.PointerClick);
+        }
+        else if (hit.Column >= 0)
+        {
+            Selection!.ReplaceCells(new CellRange(hit.Row, hit.Column), SelectionReason.PointerClick);
+        }
+    }
+
+    private void ExtendRubberBand((int Row, int Column) anchor, (int Row, int Column) target)
+    {
+        if (SelectionUnit == SelectionUnit.Row)
+        {
+            Selection!.ReplaceRows(
+                new IndexRange(Math.Min(anchor.Row, target.Row), Math.Max(anchor.Row, target.Row)),
+                SelectionReason.RubberBand);
+        }
+        else if (anchor.Column >= 0 && target.Column >= 0)
+        {
+            Selection!.ReplaceCells(
+                new CellRange(
+                    new IndexRange(Math.Min(anchor.Row, target.Row), Math.Max(anchor.Row, target.Row)),
+                    new IndexRange(Math.Min(anchor.Column, target.Column), Math.Max(anchor.Column, target.Column))),
+                SelectionReason.RubberBand);
+        }
+    }
+
+    /// <summary>Starts or retunes the edge auto-scroll while rubber-banding; a pointer inside the viewport stops it.</summary>
+    private void UpdateAutoScroll(double pointerY)
+    {
+        var viewportHeight = _viewport.Height;
+        if (viewportHeight <= 0)
+        {
+            StopAutoScroll();
+            return;
+        }
+
+        var direction = 0;
+        if (pointerY < AutoScrollMargin)
+        {
+            direction = -1;
+        }
+        else if (pointerY > viewportHeight - AutoScrollMargin)
+        {
+            direction = 1;
+        }
+
+        if (direction == 0)
+        {
+            StopAutoScroll();
+            return;
+        }
+
+        if (_autoScrollTimer is null)
+        {
+            _autoScrollTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) => AutoScrollTick());
+            _autoScrollTimer.Start();
+        }
+
+        _autoScrollTimer.Tag = direction;
+    }
+
+    private void AutoScrollTick()
+    {
+        var direction = (int)(_autoScrollTimer?.Tag ?? 0);
+        if (direction == 0 || _pressAnchor is not { } anchor || _lastHit is null)
+        {
+            StopAutoScroll();
+            return;
+        }
+
+        Offset = new Vector(Offset.X, Offset.Y + direction * AutoScrollRowsPerTick * RowHeight);
+
+        // The pointer is stationary but the surface moved: the row under it changed.
+        var hit = HitTest(_lastPointer) ?? _lastHit.Value;
+        _lastHit = hit;
+        ExtendRubberBand(anchor, hit);
+    }
+
+    private void StopAutoScroll()
+    {
+        _autoScrollTimer?.Stop();
+        _autoScrollTimer = null;
+    }
 
     /// <summary>Re-stamps every realized row's (and, in cell unit, cell's) selection flag.</summary>
     internal void RefreshSelectionVisuals()

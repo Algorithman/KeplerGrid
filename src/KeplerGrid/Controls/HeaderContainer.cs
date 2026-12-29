@@ -12,13 +12,15 @@ namespace KeplerGrid.Controls;
 
 /// <summary>
 /// One recycled header: shows its column's <see cref="Column.EffectiveTitle"/>, carries its
-/// <see cref="Column.Tooltip"/>, and hosts the resize grips on both edges (either grip resizes
-/// its column; dragging converts a star width to absolute pixels, clamped to Min/MaxWidth — the
-/// same behaviour as every classic grid). A plain click on the body is the sort toggle, and the
-/// strip pushes the column's current sort state into <see cref="SortDirection"/> and
-/// <see cref="SortLevel"/>, which the badge (direction glyph + 1-based order number) renders
-/// right-aligned ahead of the grips. Headers are pooled and rebound by
-/// <see cref="Refresh"/> — never assume an instance keeps the column it was created for.
+/// <see cref="Column.Tooltip"/>, and hosts the resize grips on both edges. Both grips are
+/// boundary splitters in the classic sense — they resize the column on their left: the right
+/// grip resizes its own column, the left grip the left neighbor (inert on the first visible
+/// column). Dragging converts a star width to absolute pixels, clamped to Min/MaxWidth. A
+/// plain click on the body is the sort toggle, and the strip pushes the column's current sort
+/// state into <see cref="SortDirection"/> and <see cref="SortLevel"/>, which the badge
+/// (direction glyph + 1-based order number) renders right-aligned ahead of the grips.
+/// Headers are pooled and rebound by <see cref="Refresh"/> — never assume an instance keeps
+/// the column it was created for.
 /// </summary>
 public class HeaderContainer : Panel
 {
@@ -37,12 +39,21 @@ public class HeaderContainer : Panel
     private readonly Border _leftGrip = CreateGrip();
     private readonly Border _rightGrip = CreateGrip();
     private bool _resizing;
+    private Column? _resizeTarget;
     private double _resizeStartWidth;
     private double _resizeStartX;
-    private bool _resizeIsRightEdge;
 
     /// <summary>The column this header currently displays; <see langword="null"/> while pooled.</summary>
     public Column? Column { get; internal set; }
+
+    /// <summary>
+    /// The column the left grip resizes — the previous visible column — and its current
+    /// laid-out width; managed by the strip on every reconcile. <see langword="null"/> on the
+    /// first visible column, whose left grip is inert.
+    /// </summary>
+    internal Column? LeftNeighbor { get; set; }
+
+    internal double LeftNeighborWidth { get; set; }
 
     /// <summary>The header's position and width in its region's coordinates. Managed by the strip.</summary>
     internal double RegionX { get; set; }
@@ -197,11 +208,18 @@ public class HeaderContainer : Panel
             return;
         }
 
-        // Either grip resizes its own column; the left grip drags the left boundary, so its
-        // delta inverts. A star column becomes absolute at its current laid-out width.
-        _resizeStartWidth = Bounds.Width;
+        // Both grips are splitters over the boundary on their left: the right grip resizes
+        // this header's own column, the left grip the left neighbor. Either way the drag's
+        // rightward direction grows the target column. A star column becomes absolute at its
+        // current laid-out width.
+        _resizeTarget = ReferenceEquals(sender, _rightGrip) ? Column : LeftNeighbor;
+        if (_resizeTarget is null)
+        {
+            return;   // the first visible column has no left neighbor
+        }
+
+        _resizeStartWidth = ReferenceEquals(sender, _rightGrip) ? Bounds.Width : LeftNeighborWidth;
         _resizeStartX = e.GetPosition(this).X;
-        _resizeIsRightEdge = ReferenceEquals(sender, _rightGrip);
         _resizing = true;
         e.Pointer.Capture((IInputElement)sender!);
         e.Handled = true;
@@ -209,13 +227,13 @@ public class HeaderContainer : Panel
 
     private void OnGripMoved(object? sender, PointerEventArgs e)
     {
-        if (!_resizing || Column is null)
+        if (!_resizing || _resizeTarget is null)
         {
             return;
         }
 
         var delta = e.GetPosition(this).X - _resizeStartX;
-        SetResizedWidth(_resizeIsRightEdge ? _resizeStartWidth + delta : _resizeStartWidth - delta);
+        SetResizedWidth(_resizeTarget, _resizeStartWidth + delta);
         e.Handled = true;
     }
 
@@ -227,6 +245,7 @@ public class HeaderContainer : Panel
         }
 
         _resizing = false;
+        _resizeTarget = null;
         e.Pointer.Capture(null);
         e.Handled = true;
     }
@@ -234,11 +253,11 @@ public class HeaderContainer : Panel
     private void OnGripCaptureLost(object? sender, PointerCaptureLostEventArgs e)
     {
         _resizing = false;
+        _resizeTarget = null;
     }
 
-    private void SetResizedWidth(double target)
+    private void SetResizedWidth(Column column, double target)
     {
-        var column = Column!;
         var min = Math.Max(0, column.MinWidth);
         var max = Math.Max(min, column.MaxWidth);
         column.Width = new GridLength(Math.Clamp(target, min, max));

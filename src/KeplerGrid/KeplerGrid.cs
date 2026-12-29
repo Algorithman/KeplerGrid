@@ -55,6 +55,12 @@ public class KeplerGrid : TemplatedControl
     public static readonly StyledProperty<int> MaxGroupLevelsProperty =
         AvaloniaProperty.Register<KeplerGrid, int>(nameof(MaxGroupLevels), defaultValue: -1);
 
+    public static readonly StyledProperty<ScrollBarVisibility> HorizontalScrollBarVisibilityProperty =
+        AvaloniaProperty.Register<KeplerGrid, ScrollBarVisibility>(nameof(HorizontalScrollBarVisibility), defaultValue: ScrollBarVisibility.Auto);
+
+    public static readonly StyledProperty<ScrollBarVisibility> VerticalScrollBarVisibilityProperty =
+        AvaloniaProperty.Register<KeplerGrid, ScrollBarVisibility>(nameof(VerticalScrollBarVisibility), defaultValue: ScrollBarVisibility.Auto);
+
     public static readonly StyledProperty<int> FixedColumnCountProperty =
         AvaloniaProperty.Register<KeplerGrid, int>(nameof(FixedColumnCount), defaultValue: 0);
 
@@ -119,10 +125,19 @@ public class KeplerGrid : TemplatedControl
 
             // Each surface renders inside a clipping viewport; the surfaces themselves carry the
             // scroll transforms (headers only horizontal — pinned vertically — rows both ways).
+            // The rows scroll through a real ScrollViewer: the surface is an ILogicalScrollable,
+            // so the viewer drives its offset and paints the bars from the same extent/viewport.
             var groupByHost = new Border { ClipToBounds = true, Child = groupBy };
             var filterHost = new Border { ClipToBounds = true, Child = filterRow };
             var headersHost = new Border { ClipToBounds = true, Child = headers };
-            var rowsHost = new Border { ClipToBounds = true, Child = rows };
+            var rowsScroll = new ScrollViewer
+            {
+                Content = rows,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            };
+            rowsScroll.Bind(ScrollViewer.HorizontalScrollBarVisibilityProperty, parent.GetObservable(HorizontalScrollBarVisibilityProperty));
+            rowsScroll.Bind(ScrollViewer.VerticalScrollBarVisibilityProperty, parent.GetObservable(VerticalScrollBarVisibilityProperty));
 
             var layout = new Grid();
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
@@ -134,12 +149,12 @@ public class KeplerGrid : TemplatedControl
             Grid.SetRow(filterHost, 1);
             Grid.SetRow(manager, 2);
             Grid.SetRow(headersHost, 3);
-            Grid.SetRow(rowsHost, 4);
+            Grid.SetRow(rowsScroll, 4);
             layout.Children.Add(groupByHost);
             layout.Children.Add(filterHost);
             layout.Children.Add(manager);
             layout.Children.Add(headersHost);
-            layout.Children.Add(rowsHost);
+            layout.Children.Add(rowsScroll);
 
             return new Border { Child = layout };
         });
@@ -255,6 +270,25 @@ public class KeplerGrid : TemplatedControl
 
     /// <summary>The grouping levels, outermost first. Adding, moving and removing regroups the view.</summary>
     public Data.GroupDescriptionCollection GroupDescriptions => _view.GroupDescriptions;
+
+    /// <summary>
+    /// When the horizontal scrollbar shows: <see cref="ScrollBarVisibility.Auto"/> shows it when
+    /// the columns overflow the viewport, <see cref="ScrollBarVisibility.Visible"/> always,
+    /// <see cref="ScrollBarVisibility.Hidden"/> never (wheel and keyboard still scroll),
+    /// <see cref="ScrollBarVisibility.Disabled"/> disables the axis.
+    /// </summary>
+    public ScrollBarVisibility HorizontalScrollBarVisibility
+    {
+        get => GetValue(HorizontalScrollBarVisibilityProperty);
+        set => SetValue(HorizontalScrollBarVisibilityProperty, value);
+    }
+
+    /// <summary>When the vertical scrollbar shows — see <see cref="HorizontalScrollBarVisibility"/>.</summary>
+    public ScrollBarVisibility VerticalScrollBarVisibility
+    {
+        get => GetValue(VerticalScrollBarVisibilityProperty);
+        set => SetValue(VerticalScrollBarVisibilityProperty, value);
+    }
 
     /// <summary>How many of the first visible columns are frozen on the left while the rest scroll.</summary>
     public int FixedColumnCount

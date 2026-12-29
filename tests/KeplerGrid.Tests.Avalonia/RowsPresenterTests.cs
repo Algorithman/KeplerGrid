@@ -173,11 +173,11 @@ public class RowsPresenterTests
     // ---- Scroll surface ----------------------------------------------------------------------
 
     [AvaloniaFact]
-    public void Scroll_size_is_one_row_and_a_page_is_the_viewport()
+    public void Scroll_size_is_one_column_and_three_rows_a_page_is_the_viewport()
     {
         var (_, presenter, _) = Host(10);
 
-        Assert.Equal(new Size(1, 24), presenter.ScrollSize);
+        Assert.Equal(new Size(1, 72), presenter.ScrollSize);   // one row column-wise, three rows per wheel notch
         Assert.Equal(presenter.Viewport, presenter.PageScrollSize);
         Assert.Equal(new Size(presenter.Bounds.Width, 120), presenter.Viewport);
         Assert.True(presenter.IsLogicalScrollEnabled);

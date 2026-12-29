@@ -585,6 +585,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         else if (change.Property == OffsetProperty)
         {
             InvalidateMeasure();
+            RaiseScrollInvalidated(EventArgs.Empty);   // the ScrollViewer follows externally driven offsets
         }
     }
 
@@ -828,6 +829,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         {
             _viewport = e.EffectiveViewport.Size;
             InvalidateMeasure();
+            RaiseScrollInvalidated(EventArgs.Empty);   // the bars re-evaluate: the scrollable viewport moved
         }
     }
 
@@ -845,7 +847,12 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
     public bool IsLogicalScrollEnabled => true;
 
-    public Size ScrollSize => new(1, RowHeight);
+    /// <summary>
+    /// One row horizontally, three rows per wheel notch vertically — the ScrollViewer drives
+    /// the wheel over the rows surface from this size (the grid's own wheel handler only serves
+    /// the fixed surfaces outside the viewer).
+    /// </summary>
+    public Size ScrollSize => new(1, RowHeight * 3);
 
     public Size PageScrollSize => new(_viewport.Width, _viewport.Height);
 

@@ -21,6 +21,9 @@ public abstract class ColumnLayoutPanel : Panel
     public static readonly StyledProperty<ColumnCollection?> ColumnsProperty =
         AvaloniaProperty.Register<ColumnLayoutPanel, ColumnCollection?>(nameof(Columns));
 
+    public static readonly StyledProperty<int> FixedColumnCountProperty =
+        AvaloniaProperty.Register<ColumnLayoutPanel, int>(nameof(FixedColumnCount));
+
     /// <summary>The shared empty layout, so no panel allocates when there are no columns.</summary>
     protected static readonly IReadOnlyList<ColumnSlot> EmptySlots = Array.Empty<ColumnSlot>();
 
@@ -28,7 +31,8 @@ public abstract class ColumnLayoutPanel : Panel
 
     protected ColumnLayoutPanel()
     {
-        ClipToBounds = true;
+        // No ClipToBounds here: the surfaces are translated by the scrollport (M11), and a
+        // translated control would drag its own clip away. The template's viewport borders clip.
     }
 
     /// <summary>The columns defining this surface's layout, in display order.</summary>
@@ -38,27 +42,29 @@ public abstract class ColumnLayoutPanel : Panel
         set => SetValue(ColumnsProperty, value);
     }
 
-    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    /// <summary>
+    /// How many of the first visible columns are frozen on the left while the rest scroll
+    /// horizontally. Clamped to the realized column count at layout time.
+    /// </summary>
+    public int FixedColumnCount
     {
-        base.OnPropertyChanged(change);
+        get => GetValue(FixedColumnCountProperty);
+        set => SetValue(FixedColumnCountProperty, value);
+    }
 
-        if (change.Property == ColumnsProperty)
+    private void OnColumnPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == Column.WidthProperty
+            || e.Property == Column.MinWidthProperty
+            || e.Property == Column.MaxWidthProperty
+            || e.Property == Column.VisibleProperty)
         {
-            if (change.OldValue is ColumnCollection oldColumns)
-            {
-                oldColumns.CollectionChanged -= OnColumnsChanged;
-            }
-
-            UnwatchColumns();
-
-            if (change.NewValue is ColumnCollection newColumns)
-            {
-                newColumns.CollectionChanged += OnColumnsChanged;
-                WatchColumns(newColumns);
-            }
-
             InvalidateMeasure();
             OnScrollMetricsChanged();
+        }
+        else
+        {
+            OnColumnPresentationChanged(e);
         }
     }
 
@@ -130,19 +136,31 @@ public abstract class ColumnLayoutPanel : Panel
         _watchedColumns.Clear();
     }
 
-    private void OnColumnPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
-        if (e.Property == Column.WidthProperty
-            || e.Property == Column.MinWidthProperty
-            || e.Property == Column.MaxWidthProperty
-            || e.Property == Column.VisibleProperty)
+        base.OnPropertyChanged(change);
+
+        if (change.Property == ColumnsProperty)
         {
+            if (change.OldValue is ColumnCollection oldColumns)
+            {
+                oldColumns.CollectionChanged -= OnColumnsChanged;
+            }
+
+            UnwatchColumns();
+
+            if (change.NewValue is ColumnCollection newColumns)
+            {
+                newColumns.CollectionChanged += OnColumnsChanged;
+                WatchColumns(newColumns);
+            }
+
             InvalidateMeasure();
             OnScrollMetricsChanged();
         }
-        else
+        else if (change.Property == FixedColumnCountProperty)
         {
-            OnColumnPresentationChanged(e);
+            InvalidateMeasure();
         }
     }
 }

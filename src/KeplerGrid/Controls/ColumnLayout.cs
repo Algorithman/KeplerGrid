@@ -91,6 +91,47 @@ public static class ColumnLayout
         return last.X + last.Width;
     }
 
+    /// <summary>The combined width of the first <paramref name="fixedCount"/> slots.</summary>
+    public static double FixedWidth(IReadOnlyList<ColumnSlot> slots, int fixedCount)
+    {
+        var f = Math.Clamp(fixedCount, 0, slots.Count);
+        var width = 0d;
+        for (var i = 0; i < f; i++)
+        {
+            width += slots[i].Width;
+        }
+
+        return width;
+    }
+
+    /// <summary>
+    /// The slot indexes visible on screen with a fixed region: the fixed slots always, plus the
+    /// scrollable slots intersecting the scroll window. The scroll window is expressed in full
+    /// layout coordinates: it starts after the fixed width and shifts with
+    /// <paramref name="offsetX"/>, so at zero offset it sits directly beside the fixed region.
+    /// </summary>
+    public static IReadOnlyList<int> GetVisibleIndexes(IReadOnlyList<ColumnSlot> slots, int fixedCount, double offsetX, double viewportWidth)
+    {
+        var f = Math.Clamp(fixedCount, 0, slots.Count);
+        List<int> indexes = new();
+        for (var i = 0; i < f; i++)
+        {
+            indexes.Add(i);
+        }
+
+        var start = FixedWidth(slots, f) + offsetX;
+        var end = start + Math.Max(0, viewportWidth - FixedWidth(slots, f));
+        for (var i = f; i < slots.Count; i++)
+        {
+            var slot = slots[i];
+            if (slot.X + slot.Width <= start) continue;   // scrolled out on the left
+            if (slot.X >= end) break;                     // not scrolled in yet
+            indexes.Add(i);
+        }
+
+        return indexes;
+    }
+
     /// <summary>
     /// The contiguous slot range intersecting the horizontal window
     /// [<paramref name="offsetX"/>, <paramref name="offsetX"/> + <paramref name="viewportWidth"/>).

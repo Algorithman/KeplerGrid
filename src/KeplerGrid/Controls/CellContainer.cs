@@ -18,6 +18,11 @@ public class CellContainer : ContentPresenter
     /// <summary>The column this cell currently displays; <see langword="null"/> while pooled.</summary>
     public Column? Column { get; internal set; }
 
+    /// <summary>The cell's position and width in its region's coordinates. Managed by the row.</summary>
+    internal double RegionX { get; set; }
+
+    internal double RegionWidth { get; set; }
+
     public CellContainer()
     {
         // Hit-testable but invisible: cell presses (selection, M13) must land on the cell.

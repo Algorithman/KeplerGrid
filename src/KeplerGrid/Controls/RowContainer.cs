@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Avalonia;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
@@ -10,17 +11,46 @@ namespace KeplerGrid.Controls;
 /// <summary>
 /// One recycled row visual inside a <see cref="RowsPresenter"/>. Containers are pooled and
 /// rebound as the viewport moves — an instance never keeps the item it was created for. The
-/// presenter owns <see cref="Index"/> and <see cref="Item"/>; the provider fills the content
-/// through <see cref="IRowProvider.BindRow"/>, and the row realizes its cells against the
-/// visible column window: released columns return their cells to the shared per-column pools,
-/// realized columns take cells from them — the horizontal <see cref="ViewportPlanner"/> at work
-/// once per row.
+/// row hosts two clipped regions: the fixed cells (screen-static) and the scroll cells
+/// (shifted by the horizontal offset); cells realize into their region against the visible
+/// column set, identified by column. The presenter fills the content through
+/// <see cref="IRowProvider.BindRow"/>.
 /// </summary>
 public class RowContainer : Panel
 {
-    private IReadOnlyList<ColumnSlot>? _slots;
-    private (int First, int Count) _window;
+    /// <summary>A clipped region of the row that arranges its cells at their region positions.</summary>
+    private sealed class CellRegionPanel : Panel
+    {
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            var width = 0d;
+            var height = 0d;
+            foreach (CellContainer cell in Children)
+            {
+                cell.Measure(availableSize);
+                width = Math.Max(width, cell.RegionX + cell.RegionWidth);
+                height = Math.Max(height, cell.DesiredSize.Height);
+            }
+
+            return new Size(width, height);
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            foreach (CellContainer cell in Children)
+            {
+                cell.Arrange(new Rect(cell.RegionX, 0, cell.RegionWidth, finalSize.Height));
+            }
+
+            return finalSize;
+        }
+    }
+
+    private readonly CellRegionPanel _fixedCells = new();
+    private readonly CellRegionPanel _scrollCells = new();
     private readonly Dictionary<Column, CellContainer> _cells = new();
+    private double _fixedWidth;
+    private double _offsetX;
 
     /// <summary>The row position this container currently displays; <c>-1</c> while pooled.</summary>
     public int Index { get; internal set; } = -1;
@@ -28,26 +58,41 @@ public class RowContainer : Panel
     /// <summary>The item this container currently displays; <see langword="null"/> while pooled.</summary>
     public object? Item { get; internal set; }
 
-    /// <summary>The currently realized cells of this row.</summary>
-    public IReadOnlyCollection<CellContainer> Cells => _cells.Values;
+    /// <summary>The currently realized cells of this row, fixed and scroll regions combined.</summary>
+    public IReadOnlyList<CellContainer> Cells =>
+        _fixedCells.Children.OfType<CellContainer>().Concat(_scrollCells.Children.OfType<CellContainer>()).ToList();
+
+    public RowContainer()
+    {
+        // The regions clip themselves; the row is translated vertically by the presenter's
+        // scroll transform and must not clip its own overflowing cells.
+        _fixedCells.ClipToBounds = true;
+        _scrollCells.ClipToBounds = true;
+        Children.Add(_fixedCells);
+        Children.Add(_scrollCells);
+    }
 
     /// <summary>
-    /// Reconciles the row's cells with the columns visible in <paramref name="window"/>,
-    /// identified by column, not by slot position: the slot list itself mutates as columns are
-    /// hidden, reordered or resized, so positional plans would alias the wrong columns. Returns
+    /// Reconciles the row's cells with the visible slot <paramref name="visibleIndexes"/>
+    /// (fixed and scroll regions combined), identified by column. Returns
     /// <see langword="true"/> when any cell was added or released, i.e. the row needs its
     /// content refreshed through the provider.
     /// </summary>
-    public bool UpdateCells(IReadOnlyList<ColumnSlot> slots, (int First, int Count) window, CellPools pools)
+    public bool UpdateCells(
+        IReadOnlyList<ColumnSlot> slots,
+        IReadOnlyList<int> visibleIndexes,
+        int fixedCount,
+        double fixedWidth,
+        double offsetX,
+        CellPools pools)
     {
-        _slots = slots;
+        _fixedWidth = fixedWidth;
+        _offsetX = offsetX;
 
-        var visible = new List<ColumnSlot>();
         var visibleColumns = new HashSet<Column>();
-        for (var i = window.First; i < window.First + window.Count; i++)
+        foreach (var index in visibleIndexes)
         {
-            visible.Add(slots[i]);
-            visibleColumns.Add(slots[i].Column);
+            visibleColumns.Add(slots[index].Column);
         }
 
         List<Column> released = new();
@@ -63,28 +108,51 @@ public class RowContainer : Panel
         {
             var cell = _cells[column];
             _cells.Remove(column);
-            Children.Remove(cell);
+            var region = (Panel)cell.Parent!;
+            region.Children.Remove(cell);
             pools.Return(column, cell);
         }
 
         var added = 0;
-        foreach (var slot in visible)
+        foreach (var index in visibleIndexes)
         {
-            if (_cells.ContainsKey(slot.Column))
+            var slot = slots[index];
+            var isFixed = index < fixedCount;
+            var home = HomePanel(isFixed);
+
+            if (!_cells.TryGetValue(slot.Column, out var cell))
             {
-                continue;
+                cell = pools.Get(slot.Column);
+                cell.Column = slot.Column;
+                cell.ContentTemplate = slot.Column.EffectiveCellTemplate;
+                _cells[slot.Column] = cell;
+                home.Children.Add(cell);
+                added++;
+            }
+            else if (!ReferenceEquals(cell.Parent, home))
+            {
+                // The fixed boundary moved over the column: it changes regions.
+                ((Panel)cell.Parent!).Children.Remove(cell);
+                home.Children.Add(cell);
             }
 
-            var cell = pools.Get(slot.Column);
-            cell.Column = slot.Column;
-            cell.ContentTemplate = slot.Column.EffectiveCellTemplate;
-            _cells[slot.Column] = cell;
-            Children.Add(cell);
-            added++;
+            Place(cell, slot, isFixed, fixedWidth, offsetX);
         }
 
-        _window = window;
+        // The regions re-place their cells at the new region coordinates — without invalidating
+        // them, their arrange stays valid and the identical arrange rect skips the re-placement.
+        _fixedCells.InvalidateMeasure();
+        _scrollCells.InvalidateMeasure();
+
         return added > 0 || released.Count > 0;
+    }
+
+    private Panel HomePanel(bool fixedRegion) => fixedRegion ? _fixedCells : _scrollCells;
+
+    private static void Place(CellContainer cell, ColumnSlot slot, bool fixedRegion, double fixedWidth, double offsetX)
+    {
+        cell.RegionX = fixedRegion ? slot.X : slot.X - fixedWidth - offsetX;
+        cell.RegionWidth = slot.Width;
     }
 
     /// <summary>Returns every cell to the pools: the row leaves for the row pool empty.</summary>
@@ -92,33 +160,30 @@ public class RowContainer : Panel
     {
         foreach (var (column, cell) in _cells)
         {
-            Children.Remove(cell);
+            ((Panel)cell.Parent!).Children.Remove(cell);
             pools.Return(column, cell);
         }
 
         _cells.Clear();
-        _window = (0, 0);
     }
 
-    protected override AutomationPeer OnCreateAutomationPeer() => new RowContainerAutomationPeer(this);
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        _fixedCells.Measure(availableSize);
+        _scrollCells.Measure(availableSize);
+        return new Size(
+            _fixedWidth + _scrollCells.DesiredSize.Width,
+            Math.Max(_fixedCells.DesiredSize.Height, _scrollCells.DesiredSize.Height));
+    }
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        if (_slots is not null)
-        {
-            foreach (CellContainer cell in Children)
-            {
-                foreach (var slot in _slots)
-                {
-                    if (ReferenceEquals(slot.Column, cell.Column))
-                    {
-                        cell.Arrange(new Rect(slot.X, 0, slot.Width, finalSize.Height));
-                        break;
-                    }
-                }
-            }
-        }
+        var scrollWidth = Math.Max(0, finalSize.Width - _fixedWidth);
+        _fixedCells.Arrange(new Rect(0, 0, _fixedWidth, finalSize.Height));
+        _scrollCells.Arrange(new Rect(_fixedWidth, 0, scrollWidth, finalSize.Height));
 
         return finalSize;
     }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new RowContainerAutomationPeer(this);
 }

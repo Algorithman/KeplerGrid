@@ -5,6 +5,8 @@ using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
+using Avalonia.Input;
+using Avalonia.Media;
 using KeplerGrid.Controls;
 using KeplerGrid.Data;
 
@@ -40,6 +42,9 @@ public class KeplerGrid : TemplatedControl
     public static readonly StyledProperty<bool> ShowColumnManagerProperty =
         AvaloniaProperty.Register<KeplerGrid, bool>(nameof(ShowColumnManager), defaultValue: false);
 
+    public static readonly StyledProperty<int> FixedColumnCountProperty =
+        AvaloniaProperty.Register<KeplerGrid, int>(nameof(FixedColumnCount), defaultValue: 0);
+
     static KeplerGrid()
     {
         IControlTemplate template = new FuncControlTemplate<KeplerGrid>((parent, nameScope) =>
@@ -52,22 +57,35 @@ public class KeplerGrid : TemplatedControl
             nameScope.Register("PART_RowsPresenter", rows);
 
             manager.Bind(Control.IsVisibleProperty, parent.GetObservable(ShowColumnManagerProperty));
+            headers.Bind(ColumnLayoutPanel.FixedColumnCountProperty, parent.GetObservable(FixedColumnCountProperty));
+            rows.Bind(ColumnLayoutPanel.FixedColumnCountProperty, parent.GetObservable(FixedColumnCountProperty));
+
+            // Each surface renders inside a clipping viewport; the surfaces themselves carry the
+            // scroll transforms (headers only horizontal — pinned vertically — rows both ways).
+            var headersHost = new Border { ClipToBounds = true, Child = headers };
+            var rowsHost = new Border { ClipToBounds = true, Child = rows };
 
             var layout = new Grid();
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Star));
             Grid.SetRow(manager, 0);
-            Grid.SetRow(headers, 1);
-            Grid.SetRow(rows, 2);
+            Grid.SetRow(headersHost, 1);
+            Grid.SetRow(rowsHost, 2);
             layout.Children.Add(manager);
-            layout.Children.Add(headers);
-            layout.Children.Add(rows);
+            layout.Children.Add(headersHost);
+            layout.Children.Add(rowsHost);
 
             return new Border { Child = layout };
         });
         TemplatedControl.TemplateProperty.OverrideDefaultValue(typeof(KeplerGrid), template);
     }
+
+    /// <summary>Horizontal pixels per wheel notch.</summary>
+    private const double HorizontalWheelStep = 48;
+
+    /// <summary>Vertical rows per wheel notch.</summary>
+    private const double RowsPerWheelStep = 3;
 
     private DataGridCollectionView _view = new(null);
     private bool _refreshingColumns;
@@ -75,6 +93,7 @@ public class KeplerGrid : TemplatedControl
     private RowsPresenter? _rowsPresenter;
     private HeadersPresenter? _headersPresenter;
     private ColumnManagerPanel? _columnManager;
+    private TranslateTransform? _rowsTransform;
 
     public KeplerGrid()
     {
@@ -100,6 +119,13 @@ public class KeplerGrid : TemplatedControl
     {
         get => GetValue(ShowColumnManagerProperty);
         set => SetValue(ShowColumnManagerProperty, value);
+    }
+
+    /// <summary>How many of the first visible columns are frozen on the left while the rest scroll.</summary>
+    public int FixedColumnCount
+    {
+        get => GetValue(FixedColumnCountProperty);
+        set => SetValue(FixedColumnCountProperty, value);
     }
 
     /// <summary>The visible columns, in display order.</summary>
@@ -137,23 +163,36 @@ public class KeplerGrid : TemplatedControl
 
         if (_rowsPresenter is not null)
         {
-            _rowsPresenter.PropertyChanged -= OnRowsPresenterPropertyChanged;
+            _rowsPresenter.PropertyChanged -= OnSurfacePropertyChanged;
+        }
+
+        if (_headersPresenter is not null)
+        {
+            _headersPresenter.PropertyChanged -= OnSurfacePropertyChanged;
         }
 
         _rowsPresenter = e.NameScope.Find<RowsPresenter>("PART_RowsPresenter");
         _headersPresenter = e.NameScope.Find<HeadersPresenter>("PART_HeadersPresenter");
         _columnManager = e.NameScope.Find<ColumnManagerPanel>("PART_ColumnManager");
 
+        _rowsTransform = new TranslateTransform();
         if (_rowsPresenter is not null)
         {
+            // The rows slide vertically only: horizontal movement is handled per region inside
+            // the surfaces (fixed columns stay put), so a surface-level X transform would drag
+            // the fixed cells along.
+            _rowsPresenter.RenderTransform = _rowsTransform;
             _rowsPresenter.RowProvider = _provider;
             _rowsPresenter.Columns = Columns;
-            _rowsPresenter.PropertyChanged += OnRowsPresenterPropertyChanged;
+            _rowsPresenter.PropertyChanged -= OnSurfacePropertyChanged;
+            _rowsPresenter.PropertyChanged += OnSurfacePropertyChanged;
         }
 
         if (_headersPresenter is not null)
         {
             _headersPresenter.Columns = Columns;
+            _headersPresenter.PropertyChanged -= OnSurfacePropertyChanged;
+            _headersPresenter.PropertyChanged += OnSurfacePropertyChanged;
             SyncHeaderOffset();
         }
 
@@ -161,15 +200,57 @@ public class KeplerGrid : TemplatedControl
         {
             _columnManager.Columns = Columns;
         }
+
+        UpdateTransforms();
     }
 
-    /// <summary>Keeps the header strip's horizontal window aligned with the rows.</summary>
-    private void OnRowsPresenterPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    /// <summary>
+    /// Surfaces report back: the rows' offset drives the header sync and the vertical slide,
+    /// and a splitter drag on either surface feeds the new fixed boundary up to the grid.
+    /// </summary>
+    private void OnSurfacePropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
-        if (e.Property == RowsPresenter.OffsetProperty)
+        if (e.Property == RowsPresenter.OffsetProperty && ReferenceEquals(sender, _rowsPresenter))
         {
             SyncHeaderOffset();
+            UpdateTransforms();
         }
+        else if (e.Property == ColumnLayoutPanel.FixedColumnCountProperty && sender is ColumnLayoutPanel surface)
+        {
+            SetCurrentValue(FixedColumnCountProperty, surface.FixedColumnCount);
+        }
+    }
+
+    /// <summary>Slides the rows vertically with the scroll offset; horizontal movement is per region.</summary>
+    private void UpdateTransforms()
+    {
+        if (_rowsPresenter is null)
+        {
+            return;
+        }
+
+        if (_rowsTransform is not null)
+        {
+            _rowsTransform.Y = -_rowsPresenter.Offset.Y;
+        }
+    }
+
+    /// <summary>The mouse wheel scrolls: a vertical notch moves three rows, a horizontal notch 48px.</summary>
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        base.OnPointerWheelChanged(e);
+
+        if (_rowsPresenter is null)
+        {
+            return;
+        }
+
+        var offset = _rowsPresenter.Offset;
+        var scrolled = new Vector(
+            offset.X + e.Delta.X * HorizontalWheelStep,
+            offset.Y - e.Delta.Y * _rowsPresenter.RowHeight * RowsPerWheelStep);
+        _rowsPresenter.Offset = scrolled;
+        e.Handled = true;
     }
 
     private void SyncHeaderOffset()

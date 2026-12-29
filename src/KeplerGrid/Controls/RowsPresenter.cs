@@ -32,7 +32,9 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     private readonly Stack<RowContainer> _pool = new();
     private readonly CellPools _cellPools = new();
     private IReadOnlyList<ColumnSlot> _slots = EmptySlots;
-    private (int First, int Count) _columnsWindow;
+    private IReadOnlyList<int> _visibleIndexes = Array.Empty<int>();
+    private int _fixedCount;
+    private double _fixedWidth;
     private double _columnsWidth;
     private Size _viewport;
 
@@ -149,7 +151,9 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         {
             ReleaseAll();
             _slots = EmptySlots;
-            _columnsWindow = (0, 0);
+            _visibleIndexes = Array.Empty<int>();
+            _fixedCount = 0;
+            _fixedWidth = 0;
             _columnsWidth = 0;
             return default;
         }
@@ -175,7 +179,9 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
             : EmptySlots;
         var slotsChanged = !ReferenceEquals(slots, _slots);
         _slots = slots;
-        _columnsWindow = ColumnLayout.GetVisibleRange(_slots, Offset.X, viewportWidth);
+        _fixedCount = Math.Clamp(FixedColumnCount, 0, _slots.Count);
+        _fixedWidth = ColumnLayout.FixedWidth(_slots, _fixedCount);
+        _visibleIndexes = ColumnLayout.GetVisibleIndexes(_slots, _fixedCount, Offset.X, viewportWidth);
         _columnsWidth = ColumnLayout.TotalWidth(_slots);
 
         var (first, count) = ViewportPlanner.ComputeWindow(Offset.Y, viewportHeight, rowHeight, provider.Count);
@@ -218,7 +224,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
             container.Index = index;
             container.Item = provider.GetItem(index);
-            container.UpdateCells(slots, _columnsWindow, _cellPools);
+            container.UpdateCells(slots, _visibleIndexes, _fixedCount, _fixedWidth, Offset.X, _cellPools);
             provider.BindRow(container, index);
             container.InvalidateMeasure();
             container.Measure(new Size(_columnsWidth, rowHeight));
@@ -227,14 +233,15 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
             Children.Add(container);
         }
 
-        // Kept rows re-plan their cells: a horizontal scroll changes the column window of every
-        // visible row, and the provider rebinds only rows whose cells actually changed. When the
-        // slot layout itself moved (a reorder or width edit), kept rows re-measure so their
-        // cells re-arrange to the new positions even though no cell was added or released.
+        // Kept rows re-plan their cells: a horizontal scroll changes the visible column set of
+        // every row (and the scroll region positions), and the provider rebinds only rows whose
+        // cells actually changed. When the slot layout itself moved (a reorder, width edit or
+        // fixed-count change), kept rows re-measure so their cells re-arrange even though no
+        // cell was added or released.
         foreach (var index in plan.Keep)
         {
             var container = _containers[index];
-            var changed = container.UpdateCells(slots, _columnsWindow, _cellPools);
+            var changed = container.UpdateCells(slots, _visibleIndexes, _fixedCount, _fixedWidth, Offset.X, _cellPools);
             if (changed)
             {
                 provider.BindRow(container, container.Index);

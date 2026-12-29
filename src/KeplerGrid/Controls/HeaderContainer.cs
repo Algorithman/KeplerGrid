@@ -32,6 +32,11 @@ public class HeaderContainer : Panel
     /// <summary>The column this header currently displays; <see langword="null"/> while pooled.</summary>
     public Column? Column { get; internal set; }
 
+    /// <summary>The header's position and width in its region's coordinates. Managed by the strip.</summary>
+    internal double RegionX { get; set; }
+
+    internal double RegionWidth { get; set; }
+
     public HeaderContainer()
     {
         // Hit-testable but invisible until the theme paints the header: presses on the header

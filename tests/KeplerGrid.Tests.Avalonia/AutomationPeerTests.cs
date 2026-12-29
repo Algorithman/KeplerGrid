@@ -120,7 +120,7 @@ public class AutomationPeerTests
 
         var peer = Peer(grid);
 
-        Assert.Equal(5, peer.GetChildren()!.Count);                       // viewport rows only
+        Assert.Equal(4, peer.GetChildren()!.Count);                       // rows area: 120 - 26 header → ceil(94/24)
         var rowPeer = (RowContainerAutomationPeer)peer.GetChildren()![0];
         Assert.Equal(2, rowPeer.GetChildren()!.Count);                    // visible columns only
         Assert.Equal("Person 1", rowPeer.GetName());
@@ -138,7 +138,7 @@ public class AutomationPeerTests
         Dispatcher.UIThread.RunJobs();
 
         Assert.Equal(
-            Enumerable.Range(11, 5).Select(i => $"Person {i}"),
+            Enumerable.Range(11, 4).Select(i => $"Person {i}"),
             ChildNames(peer));
     }
 }

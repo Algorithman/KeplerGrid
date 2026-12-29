@@ -40,6 +40,9 @@ public class ColumnManagerPanel : ColumnLayoutPanel
 
     public ColumnManagerPanel()
     {
+        // The manager is not translated by the scrollport, so it clips its own closed-list
+        // overflow (rows stay realized below the bar while the list is collapsed).
+        ClipToBounds = true;
         _bar = new Border
         {
             Background = Brushes.Transparent,

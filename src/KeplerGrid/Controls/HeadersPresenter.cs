@@ -11,11 +11,13 @@ namespace KeplerGrid.Controls;
 /// <summary>
 /// The header strip above the rows: realizes one header per visible column, laid out by the
 /// same <see cref="ColumnLayout"/> as the cells, and following the rows' horizontal offset —
-/// the grid keeps <see cref="Offset"/> in sync with the rows surface. Dragging a header body
-/// past the <see cref="DragThreshold"/> shows a drop mark at the slot boundary and reorders the
-/// column on release; the resize grips consume their own presses, so the two interactions never
-/// collide. With the sticky-header milestone (M11) the strip becomes pinned while the rows
-/// scroll; its containers are already recycled.
+/// the grid keeps <see cref="Offset"/> in sync with the rows surface. With
+/// <see cref="ColumnLayoutPanel.FixedColumnCount"/> the strip splits into a fixed region
+/// (screen-static) and a clipped scroll region; the splitter between them drags the fixed
+/// boundary with drop marks. Dragging a header body past the <see cref="DragThreshold"/>
+/// reorders the column on release; the resize grips consume their own presses, so the
+/// interactions never collide. With the sticky-header milestone the strip is already pinned
+/// vertically; its containers are recycled.
 /// </summary>
 public class HeadersPresenter : ColumnLayoutPanel
 {
@@ -31,17 +33,23 @@ public class HeadersPresenter : ColumnLayoutPanel
     /// <summary>The width of the drop mark.</summary>
     public const double DropMarkWidth = 2;
 
+    /// <summary>The width of the fixed-column splitter's hit area.</summary>
+    public const double SplitterWidth = 5;
+
     private IReadOnlyList<ColumnSlot> _slots = EmptySlots;
-    private (int First, int Count) _window;
+    private int _fixedCount;
+    private double _fixedWidth;
     private double _columnsWidth;
     private readonly Dictionary<Column, HeaderContainer> _headers = new();
     private readonly Stack<HeaderContainer> _pool = new();
     private readonly Border _dropMark = CreateDropMark();
+    private readonly Border _splitter = CreateSplitter();
     private HeaderContainer? _dragHeader;
     private Column? _dragColumn;
     private Point _dragOrigin;
     private bool _dragging;
     private int _dropIndex;
+    private bool _splitterDragging;
     private double _dropMarkX;
 
     /// <summary>The height of the header strip.</summary>
@@ -61,15 +69,29 @@ public class HeadersPresenter : ColumnLayoutPanel
     /// <summary>The currently realized header containers.</summary>
     public IReadOnlyCollection<HeaderContainer> RealizedHeaders => _headers.Values;
 
-    /// <summary><see langword="true"/> while a header drag is showing the drop mark.</summary>
+    /// <summary><see langword="true"/> while a drag is showing the drop mark.</summary>
     public bool IsDropMarkVisible => _dropMark.IsVisible;
 
-    /// <summary>The drop boundary index of the active header drag; <see langword="null"/> when not dragging.</summary>
-    public int? ActiveDropIndex => _dragging ? _dropIndex : null;
+    /// <summary>The drop boundary index of the active drag; <see langword="null"/> when not dragging.</summary>
+    public int? ActiveDropIndex => _dragging || _splitterDragging ? _dropIndex : null;
+
+    private HeaderRegionPanel _fixedHeaders = new();
+    private HeaderRegionPanel _scrollHeaders = new();
 
     public HeadersPresenter()
     {
+        _fixedHeaders.ClipToBounds = true;
+        _scrollHeaders.ClipToBounds = true;
+
+        Children.Add(_fixedHeaders);
+        Children.Add(_scrollHeaders);
         Children.Add(_dropMark);
+        Children.Add(_splitter);
+
+        _splitter.PointerPressed += OnSplitterPressed;
+        _splitter.PointerMoved += OnSplitterMoved;
+        _splitter.PointerReleased += OnSplitterReleased;
+        _splitter.PointerCaptureLost += OnSplitterCaptureLost;
     }
 
     private static Border CreateDropMark() => new()
@@ -79,6 +101,42 @@ public class HeadersPresenter : ColumnLayoutPanel
         IsVisible = false,
         IsHitTestVisible = false,
     };
+
+    private static Border CreateSplitter() => new()
+    {
+        Width = SplitterWidth,
+        Background = Brushes.Transparent,   // hit-testable but invisible until the theme styles it
+        Cursor = new Cursor(StandardCursorType.SizeWestEast),
+        ZIndex = int.MaxValue,
+    };
+
+    /// <summary>A region of the strip that arranges its headers at their region positions.</summary>
+    private sealed class HeaderRegionPanel : Panel
+    {
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            var width = 0d;
+            var height = 0d;
+            foreach (HeaderContainer header in Children)
+            {
+                header.Measure(availableSize);
+                width = Math.Max(width, header.RegionX + header.RegionWidth);
+                height = Math.Max(height, header.DesiredSize.Height);
+            }
+
+            return new Size(width, height);
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            foreach (HeaderContainer header in Children)
+            {
+                header.Arrange(new Rect(header.RegionX, 0, header.RegionWidth, finalSize.Height));
+            }
+
+            return finalSize;
+        }
+    }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
@@ -114,16 +172,20 @@ public class HeadersPresenter : ColumnLayoutPanel
         _slots = Columns is not null
             ? ColumnLayout.Measure(Columns, viewportWidth)
             : EmptySlots;
-        _window = ColumnLayout.GetVisibleRange(_slots, Offset.X, viewportWidth);
+        _fixedCount = Math.Clamp(FixedColumnCount, 0, _slots.Count);
+        _fixedWidth = ColumnLayout.FixedWidth(_slots, _fixedCount);
         _columnsWidth = ColumnLayout.TotalWidth(_slots);
 
-        ReconcileHeaders();
+        ReconcileHeaders(viewportWidth);
 
         foreach (var header in _headers.Values)
         {
             header.Measure(new Size(_columnsWidth, headerHeight));
         }
 
+        _fixedHeaders.Measure(new Size(_fixedWidth, headerHeight));
+        _scrollHeaders.Measure(new Size(_columnsWidth, headerHeight));
+        _splitter.Measure(new Size(SplitterWidth, headerHeight));
         _dropMark.Measure(new Size(DropMarkWidth, headerHeight));
 
         return new Size(_columnsWidth, headerHeight);
@@ -131,20 +193,9 @@ public class HeadersPresenter : ColumnLayoutPanel
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        foreach (var child in Children)
-        {
-            if (child is HeaderContainer header)
-            {
-                foreach (var slot in _slots)
-                {
-                    if (ReferenceEquals(slot.Column, header.Column))
-                    {
-                        header.Arrange(new Rect(slot.X, 0, slot.Width, finalSize.Height));
-                        break;
-                    }
-                }
-            }
-        }
+        _fixedHeaders.Arrange(new Rect(0, 0, _fixedWidth, finalSize.Height));
+        _scrollHeaders.Arrange(new Rect(_fixedWidth, 0, Math.Max(0, finalSize.Width - _fixedWidth), finalSize.Height));
+        _splitter.Arrange(new Rect(_fixedWidth - SplitterWidth / 2, 0, SplitterWidth, finalSize.Height));
 
         if (_dropMark.IsVisible)
         {
@@ -155,16 +206,19 @@ public class HeadersPresenter : ColumnLayoutPanel
     }
 
     /// <summary>
-    /// Reconciles the realized headers with the columns visible in the window, identified by
-    /// column — the slot list mutates as columns are hidden, reordered or resized, so positional
-    /// plans would alias the wrong columns (the same rule the cells follow).
+    /// Reconciles the realized headers with the columns visible on screen (fixed region plus
+    /// scroll window), identified by column — the slot list mutates as columns are hidden,
+    /// reordered or resized, so positional plans would alias the wrong columns (the same rule
+    /// the cells follow).
     /// </summary>
-    private void ReconcileHeaders()
+    private void ReconcileHeaders(double viewportWidth)
     {
+        var visibleIndexes = ColumnLayout.GetVisibleIndexes(_slots, _fixedCount, Offset.X, viewportWidth);
+
         var visibleColumns = new HashSet<Column>();
-        for (var i = _window.First; i < _window.First + _window.Count; i++)
+        foreach (var index in visibleIndexes)
         {
-            visibleColumns.Add(_slots[i].Column);
+            visibleColumns.Add(_slots[index].Column);
         }
 
         List<Column> released = new();
@@ -180,36 +234,51 @@ public class HeadersPresenter : ColumnLayoutPanel
         {
             var header = _headers[column];
             _headers.Remove(column);
-            Children.Remove(header);
+            ((Panel)header.Parent!).Children.Remove(header);
             header.Reset();
             _pool.Push(header);
         }
 
-        for (var i = _window.First; i < _window.First + _window.Count; i++)
+        foreach (var index in visibleIndexes)
         {
-            var slot = _slots[i];
-            if (_headers.ContainsKey(slot.Column))
+            var slot = _slots[index];
+            var isFixed = index < _fixedCount;
+            var home = isFixed ? _fixedHeaders : _scrollHeaders;
+
+            if (!_headers.TryGetValue(slot.Column, out var header))
             {
-                continue;
+                header = _pool.TryPop(out var pooled) ? pooled : new HeaderContainer();
+                header.Column = slot.Column;
+                header.Refresh();
+                header.PointerPressed += OnHeaderPressed;
+                header.PointerMoved += OnHeaderMoved;
+                header.PointerReleased += OnHeaderReleased;
+                header.PointerCaptureLost += OnHeaderCaptureLost;
+                _headers[slot.Column] = header;
+                home.Children.Add(header);
+            }
+            else if (!ReferenceEquals(header.Parent, home))
+            {
+                // The fixed boundary moved over the column: it changes regions.
+                ((Panel)header.Parent!).Children.Remove(header);
+                home.Children.Add(header);
             }
 
-            var header = _pool.TryPop(out var pooled) ? pooled : new HeaderContainer();
-            header.Column = slot.Column;
-            header.Refresh();
-            header.PointerPressed += OnHeaderPressed;
-            header.PointerMoved += OnHeaderMoved;
-            header.PointerReleased += OnHeaderReleased;
-            header.PointerCaptureLost += OnHeaderCaptureLost;
-            _headers[slot.Column] = header;
-            Children.Add(header);
+            header.RegionX = isFixed ? slot.X : slot.X - _fixedWidth - Offset.X;
+            header.RegionWidth = slot.Width;
         }
+
+        // Same rule as the rows' regions: refreshed region coordinates need an arrange-invalid
+        // panel, or the identical arrange rect skips the re-placement.
+        _fixedHeaders.InvalidateMeasure();
+        _scrollHeaders.InvalidateMeasure();
     }
 
-    // ---- Drag reorder --------------------------------------------------------------------------
+    // ---- Header drag reorder -------------------------------------------------------------------
 
     private void OnHeaderPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (_dragHeader is not null || _dragColumn is not null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        if (_dragHeader is not null || _dragColumn is not null || _splitterDragging || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
         {
             return;
         }
@@ -242,9 +311,10 @@ public class HeadersPresenter : ColumnLayoutPanel
             _dragging = true;
         }
 
-        // Slot coordinates are logical; the pointer position is visual — re-associate through
-        // the offset so a scroll host translating the strip keeps drops correct (M11).
-        _dropIndex = GetDropIndex(position.X + Offset.X);
+        // Slot coordinates are logical; the pointer position is screen — map through the region
+        // the pointer is over, then through the offset for the scroll region.
+        var logicalX = position.X < _fixedWidth ? position.X : position.X + Offset.X;
+        _dropIndex = GetDropIndex(logicalX);
         UpdateDropMark();
         e.Handled = true;
     }
@@ -275,6 +345,7 @@ public class HeadersPresenter : ColumnLayoutPanel
         _dragHeader = null;
         _dragColumn = null;
         _dragging = false;
+        _splitterDragging = false;
         _dropMark.IsVisible = false;
     }
 
@@ -303,12 +374,23 @@ public class HeadersPresenter : ColumnLayoutPanel
             return;
         }
 
-        var index = Math.Clamp(_dropIndex, 0, _slots.Count);
-        _dropMarkX = index == 0
-            ? _slots[0].X
-            : _slots[index - 1].X + _slots[index - 1].Width;
+        _dropIndex = Math.Clamp(_dropIndex, 0, _slots.Count);
+        _dropMarkX = BoundaryScreenX(_dropIndex);
         _dropMark.IsVisible = true;
         InvalidateMeasure();
+    }
+
+    /// <summary>The screen x of the boundary before visible slot <paramref name="index"/>.</summary>
+    private double BoundaryScreenX(int index)
+    {
+        if (index <= 0 || _slots.Count == 0)
+        {
+            return 0;
+        }
+
+        var slot = _slots[Math.Min(index, _slots.Count) - 1];
+        var isFixed = Math.Min(index, _slots.Count) - 1 < _fixedCount;
+        return (isFixed ? slot.X : slot.X - Offset.X) + slot.Width;
     }
 
     /// <summary>
@@ -361,5 +443,71 @@ public class HeadersPresenter : ColumnLayoutPanel
         {
             columns.Move(currentIndex, target);
         }
+    }
+
+    // ---- Fixed-column splitter ----------------------------------------------------------------
+
+    private void OnSplitterPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        _splitterDragging = true;
+        e.Pointer.Capture(_splitter);
+        e.Handled = true;
+    }
+
+    private void OnSplitterMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_splitterDragging)
+        {
+            return;
+        }
+
+        var x = e.GetPosition(this).X;
+        _dropIndex = NearestBoundary(x);
+        UpdateDropMark();
+        e.Handled = true;
+    }
+
+    private void OnSplitterReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_splitterDragging)
+        {
+            return;
+        }
+
+        var boundary = _dropIndex;
+        EndDrag();
+
+        // At least one column stays scrollable.
+        FixedColumnCount = Math.Clamp(boundary, 0, Math.Max(0, _slots.Count - 1));
+        e.Handled = true;
+    }
+
+    private void OnSplitterCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        _splitterDragging = false;
+        _dropMark.IsVisible = false;
+    }
+
+    /// <summary>The screen boundary closest to <paramref name="x"/>.</summary>
+    private int NearestBoundary(double x)
+    {
+        var best = 0;
+        var bestDistance = double.MaxValue;
+        for (var k = 0; k <= _slots.Count; k++)
+        {
+            var distance = Math.Abs(BoundaryScreenX(k) - x);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = k;
+            }
+        }
+
+        return best;
     }
 }

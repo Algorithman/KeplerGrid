@@ -165,4 +165,43 @@ public class ColumnLayoutTests
         Assert.Equal(30, slots[0].Width);
         Assert.Equal(270, slots[1].Width);
     }
+
+    // ---- Fixed region -------------------------------------------------------------------------
+
+    [Fact]
+    public void FixedWidth_sums_the_fixed_slots()
+    {
+        var slots = ColumnLayout.Measure(Enumerable.Range(0, 4).Select(i => Pixel(((char)('A' + i)).ToString(), 100)), 400);
+
+        Assert.Equal(200, ColumnLayout.FixedWidth(slots, 2));
+        Assert.Equal(0, ColumnLayout.FixedWidth(slots, 0));
+        Assert.Equal(400, ColumnLayout.FixedWidth(slots, 99));   // clamped to the slot count
+    }
+
+    [Fact]
+    public void The_visible_set_is_the_fixed_region_plus_the_scroll_window()
+    {
+        var slots = ColumnLayout.Measure(Enumerable.Range(0, 4).Select(i => Pixel(((char)('A' + i)).ToString(), 100)), 400);
+
+        // Fixed 1, viewport 400: scroll window [100, 400) over the rest → B, C, D after A.
+        Assert.Equal([0, 1, 2, 3], ColumnLayout.GetVisibleIndexes(slots, 1, 0, 400));
+    }
+
+    [Fact]
+    public void The_scroll_window_shifts_with_the_offset()
+    {
+        var slots = ColumnLayout.Measure(Enumerable.Range(0, 8).Select(i => Pixel(((char)('A' + i)).ToString(), 100)), 400);
+
+        // Fixed 2, viewport 400, offset 300: scroll window [500, 700) → F, G after A, B.
+        Assert.Equal([0, 1, 5, 6], ColumnLayout.GetVisibleIndexes(slots, 2, 300, 400));
+    }
+
+    [Fact]
+    public void Over_fixing_beyond_the_viewport_realizes_only_the_fixed_region()
+    {
+        var slots = ColumnLayout.Measure(Enumerable.Range(0, 4).Select(i => Pixel(((char)('A' + i)).ToString(), 100)), 250);
+
+        // Fixed width 300 exceeds the 250 viewport: nothing scrollable remains visible.
+        Assert.Equal([0, 1, 2], ColumnLayout.GetVisibleIndexes(slots, 3, 0, 250));
+    }
 }

@@ -87,6 +87,48 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         RaiseScrollInvalidated(EventArgs.Empty);
     }
 
+    /// <summary>The selection the rows render against; pushed by the grid.</summary>
+    internal SelectionModel? Selection { get; set; }
+
+    internal SelectionUnit SelectionUnit { get; set; } = SelectionUnit.Row;
+
+    /// <summary>Re-stamps every realized row's (and, in cell unit, cell's) selection flag.</summary>
+    internal void RefreshSelectionVisuals()
+    {
+        var selection = Selection;
+        if (selection is null)
+        {
+            return;
+        }
+
+        foreach (var row in _containers.Values)
+        {
+            ApplySelectionVisuals(row, selection);
+        }
+    }
+
+    private void ApplySelectionVisuals(RowContainer row, SelectionModel selection)
+    {
+        if (SelectionUnit == SelectionUnit.Row)
+        {
+            row.IsSelected = selection.IsRowSelected(row.Index);
+            return;
+        }
+
+        row.IsSelected = false;
+        var columns = Columns;
+        if (columns is null)
+        {
+            return;
+        }
+
+        foreach (var cell in row.Cells)
+        {
+            cell.IsSelected = cell.Column is { } column
+                && selection.IsCellSelected(row.Index, columns.IndexOf(column));
+        }
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -262,6 +304,9 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         }
 
         FirstIndex = first;
+
+        // Fresh containers start without state; stamp the selection on whatever is realized.
+        RefreshSelectionVisuals();
     }
 
     private void ReleaseAll()
@@ -282,6 +327,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     {
         container.Item = null;
         container.Index = -1;
+        container.IsSelected = false;
     }
 
     private void OnEffectiveViewportChanged(object? sender, EffectiveViewportChangedEventArgs e)

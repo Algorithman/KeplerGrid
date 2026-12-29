@@ -4,6 +4,7 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
+using Avalonia.Media;
 using KeplerGrid;
 
 namespace KeplerGrid.Controls;
@@ -46,6 +47,9 @@ public class RowContainer : Panel
         }
     }
 
+    /// <summary>The selected-row backdrop painted behind the cells until the theme styles it (M17).</summary>
+    private static readonly IBrush SelectionBrush = new SolidColorBrush(Color.FromArgb(0x26, 0x00, 0x6C, 0xE0));
+
     private readonly CellRegionPanel _fixedCells = new();
     private readonly CellRegionPanel _scrollCells = new();
     private readonly Dictionary<Column, CellContainer> _cells = new();
@@ -57,6 +61,22 @@ public class RowContainer : Panel
 
     /// <summary>The item this container currently displays; <see langword="null"/> while pooled.</summary>
     public object? Item { get; internal set; }
+
+    /// <summary>Whether the row is part of the grid's selection; the presenter drives it — recycled containers are re-stamped on realize.</summary>
+    public bool IsSelected
+    {
+        get;
+        internal set
+        {
+            if (field == value)
+            {
+                return;
+            }
+
+            field = value;
+            Background = value ? SelectionBrush : null;
+        }
+    }
 
     /// <summary>The currently realized cells of this row, fixed and scroll regions combined.</summary>
     public IReadOnlyList<CellContainer> Cells =>

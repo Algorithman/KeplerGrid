@@ -15,6 +15,9 @@ namespace KeplerGrid.Controls;
 /// </summary>
 public class CellContainer : ContentPresenter
 {
+    /// <summary>The selected-cell backdrop until the theme styles it (M17) — stronger than the row's, over it.</summary>
+    private static readonly IBrush SelectionBrush = new SolidColorBrush(Color.FromArgb(0x3D, 0x00, 0x6C, 0xE0));
+
     /// <summary>The column this cell currently displays; <see langword="null"/> while pooled.</summary>
     public Column? Column { get; internal set; }
 
@@ -23,9 +26,25 @@ public class CellContainer : ContentPresenter
 
     internal double RegionWidth { get; set; }
 
+    /// <summary>Whether the cell is part of the grid's selection (cell unit); the presenter drives it.</summary>
+    public bool IsSelected
+    {
+        get;
+        internal set
+        {
+            if (field == value)
+            {
+                return;
+            }
+
+            field = value;
+            Background = value ? SelectionBrush : Brushes.Transparent;
+        }
+    }
+
     public CellContainer()
     {
-        // Hit-testable but invisible: cell presses (selection, M13) must land on the cell.
+        // Hit-testable but invisible: cell presses (selection) must land on the cell.
         Background = Brushes.Transparent;
     }
 
@@ -59,6 +78,7 @@ public class CellContainer : ContentPresenter
         Column = null;
         Content = null;
         ContentTemplate = null;
+        IsSelected = false;
     }
 
     protected override AutomationPeer OnCreateAutomationPeer() => new CellContainerAutomationPeer(this);

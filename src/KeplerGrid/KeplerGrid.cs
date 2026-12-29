@@ -48,6 +48,15 @@ public class KeplerGrid : TemplatedControl
     public static readonly StyledProperty<bool> ShowSortIndexProperty =
         AvaloniaProperty.Register<KeplerGrid, bool>(nameof(ShowSortIndex), defaultValue: true);
 
+    public static readonly StyledProperty<SelectionUnit> SelectionUnitProperty =
+        AvaloniaProperty.Register<KeplerGrid, SelectionUnit>(nameof(SelectionUnit), defaultValue: SelectionUnit.Row);
+
+    public static readonly StyledProperty<SelectionMode> SelectionModeProperty =
+        AvaloniaProperty.Register<KeplerGrid, SelectionMode>(nameof(SelectionMode), defaultValue: SelectionMode.Extended);
+
+    public static readonly StyledProperty<IEnumerable?> SelectedItemsSourceProperty =
+        AvaloniaProperty.Register<KeplerGrid, IEnumerable?>(nameof(SelectedItemsSource));
+
     static KeplerGrid()
     {
         IControlTemplate template = new FuncControlTemplate<KeplerGrid>((parent, nameScope) =>
@@ -93,6 +102,9 @@ public class KeplerGrid : TemplatedControl
 
     private DataGridCollectionView _view = new(null);
     private DataGridCollectionView? _sortHookedView;
+    private readonly SelectionModel _selection = new();
+    private readonly SelectedItemList _selectedItems;
+    private bool _adoptingSelectedItemsSource;
     private bool _refreshingColumns;
     private IRowProvider? _provider;
     private RowsPresenter? _rowsPresenter;
@@ -102,9 +114,18 @@ public class KeplerGrid : TemplatedControl
 
     public KeplerGrid()
     {
+        _selectedItems = new SelectedItemList(this);
         Columns.CollectionChanged += (_, _) => RefreshColumns();
         HookSortNotifications(_view);
         _view.CollectionChanged += OnViewItemsChanged;
+
+        _selection.SelectionChanging += (_, e) => SelectionChanging?.Invoke(this, e);
+        _selection.SelectionChanged += (_, e) =>
+        {
+            SyncSelectionProjections();
+            SelectionChanged?.Invoke(this, e);
+        };
+        _selection.AfterSelectionChanged += (_, _) => AfterSelectionChanged?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>The items the grid displays. A <see cref="DataGridCollectionView"/> is used directly; anything else is wrapped in one.</summary>
@@ -142,6 +163,195 @@ public class KeplerGrid : TemplatedControl
         set => SetValue(ShowSortIndexProperty, value);
     }
 
+    /// <summary>What a click selects: whole rows or individual cells.</summary>
+    public SelectionUnit SelectionUnit
+    {
+        get => GetValue(SelectionUnitProperty);
+        set => SetValue(SelectionUnitProperty, value);
+    }
+
+    /// <summary>Whether selection is one item at a time or ranges with Shift/Ctrl.</summary>
+    public SelectionMode SelectionMode
+    {
+        get => GetValue(SelectionModeProperty);
+        set => SetValue(SelectionModeProperty, value);
+    }
+
+    /// <summary>
+    /// The selected items, editable: adding and removing (through the list or the
+    /// <see cref="AddToSelection"/>/<see cref="RemoveFromSelection"/> methods) updates the grid's
+    /// selection; items not part of the view are rejected. The list reflects the current
+    /// selection at all times — including after sorts and live source changes.
+    /// </summary>
+    public IList SelectedItems => _selectedItems;
+
+    /// <summary>
+    /// An external collection the grid keeps in sync with the selection: on assignment its
+    /// current contents are adopted (items present in the view), and every selection change is
+    /// mirrored into it when it implements <see cref="IList"/>.
+    /// </summary>
+    public IEnumerable? SelectedItemsSource
+    {
+        get => GetValue(SelectedItemsSourceProperty);
+        set => SetValue(SelectedItemsSourceProperty, value);
+    }
+
+    /// <summary>The first selected item; setting it replaces the selection. <see langword="null"/> clears it.</summary>
+    public object? SelectedItem
+    {
+        get => _selection.FirstSelectedRowIndex >= 0 ? _view[_selection.FirstSelectedRowIndex] : null;
+        set
+        {
+            if (value is null)
+            {
+                ClearSelection();
+                return;
+            }
+
+            var index = _view.IndexOf(value);
+            if (index < 0)
+            {
+                throw new ArgumentException("The item is not part of the view.", nameof(value));
+            }
+
+            _selection.ReplaceRows(new IndexRange(index, index), SelectionReason.Programmatic);
+        }
+    }
+
+    /// <summary>The first selected row's index, or -1; setting it replaces the selection, a negative value clears it.</summary>
+    public int SelectedIndex
+    {
+        get => _selection.FirstSelectedRowIndex;
+        set
+        {
+            if (value < 0)
+            {
+                ClearSelection();
+                return;
+            }
+
+            if (value >= _view.Count)
+            {
+                throw new ArgumentOutOfRangeException(nameof(value), value, "The index is outside the view.");
+            }
+
+            _selection.ReplaceRows(new IndexRange(value, value), SelectionReason.Programmatic);
+        }
+    }
+
+    /// <summary>The selected row ranges (in cell unit: the rows any selected cell touches).</summary>
+    public IReadOnlyList<IndexRange> SelectedItemRanges => _selection.CoveredRows;
+
+    /// <summary>The selected cell rectangles (item index ranges × column positions).</summary>
+    public IReadOnlyList<CellRange> SelectedCellRanges => _selection.Cells;
+
+    /// <summary>The selection state the surfaces render against. Internal — visual wiring.</summary>
+    internal SelectionModel Selection => _selection;
+
+    /// <summary>Raised before the selection changes; cancel to keep it.</summary>
+    public event EventHandler<SelectionChangingEventArgs>? SelectionChanging;
+
+    /// <summary>Raised after an applied selection change, with the added/removed spans.</summary>
+    public event EventHandler<SelectionChangedEventArgs>? SelectionChanged;
+
+    /// <summary>Raised after every applied selection change.</summary>
+    public event EventHandler? AfterSelectionChanged;
+
+    /// <summary>Selects every row (or, in cell unit, every cell).</summary>
+    public void SelectAll()
+    {
+        if (SelectionUnit == SelectionUnit.Row)
+        {
+            _selection.SelectAllRows(_view.Count, SelectionReason.Programmatic);
+        }
+        else
+        {
+            var columns = Math.Max(1, Columns.Count);
+            _selection.ReplaceCells(new CellRange(new IndexRange(0, _view.Count - 1), new IndexRange(0, columns - 1)), SelectionReason.Programmatic);
+        }
+    }
+
+    /// <summary>Empties the selection.</summary>
+    public void ClearSelection() => _selection.Clear(SelectionReason.Programmatic);
+
+    /// <summary>Adds an item to the selection (in single mode it replaces it). The item must be part of the view.</summary>
+    public void AddToSelection(object item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        var index = ResolveViewIndex(item);
+        if (SelectionMode == SelectionMode.Single)
+        {
+            _selection.ReplaceRows(new IndexRange(index, index), SelectionReason.Programmatic);
+        }
+        else
+        {
+            _selection.AddRows(new IndexRange(index, index), SelectionReason.Programmatic);
+        }
+    }
+
+    /// <summary>Removes an item from the selection. The item must be part of the view.</summary>
+    public void RemoveFromSelection(object item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        var index = ResolveViewIndex(item);
+        _selection.RemoveRows(new IndexRange(index, index), SelectionReason.Programmatic);
+    }
+
+    private int ResolveViewIndex(object item)
+    {
+        var index = _view.IndexOf(item);
+        if (index < 0)
+        {
+            throw new ArgumentException("The item is not part of the view.", nameof(item));
+        }
+
+        return index;
+    }
+
+    /// <summary>Refreshes the projections of the selection: the items list, the rows/cells visuals and the source mirror.</summary>
+    private void SyncSelectionProjections()
+    {
+        _selectedItems.ResetFrom(_selection.SelectedRowIndexes.Select(i => _view[i]));
+
+        if (_rowsPresenter is not null)
+        {
+            _rowsPresenter.Selection = _selection;
+            _rowsPresenter.SelectionUnit = SelectionUnit;
+            _rowsPresenter.RefreshSelectionVisuals();
+        }
+
+        if (SelectedItemsSource is IList source && !_adoptingSelectedItemsSource)
+        {
+            source.Clear();
+            foreach (var item in _selectedItems)
+            {
+                source.Add(item);
+            }
+        }
+    }
+
+    /// <summary>Adopts an assigned <see cref="SelectedItemsSource"/>: its items present in the view become the selection.</summary>
+    private void AdoptSelectedItemsSource(IEnumerable? source)
+    {
+        _selection.Reset();
+        if (source is not null)
+        {
+            _selection.ResetRows(source.Cast<object?>()
+                .Select(item => _view.IndexOf(item!))
+                .Where(index => index >= 0));
+        }
+
+        _adoptingSelectedItemsSource = true;
+        try
+        {
+            SyncSelectionProjections();
+        }
+        finally
+        {
+            _adoptingSelectedItemsSource = false;
+        }
+    }
+
     /// <summary>The visible columns, in display order.</summary>
     public ColumnCollection Columns { get; } = new();
 
@@ -168,6 +378,16 @@ public class KeplerGrid : TemplatedControl
         else if (change.Property == AutoGenerateColumnsProperty)
         {
             RefreshColumns();
+        }
+        else if (change.Property == SelectionUnitProperty)
+        {
+            // Row and cell selections are different dimensions — switching starts clean.
+            _selection.Reset();
+            SyncSelectionProjections();
+        }
+        else if (change.Property == SelectedItemsSourceProperty)
+        {
+            AdoptSelectedItemsSource(change.NewValue as IEnumerable);
         }
     }
 
@@ -198,6 +418,8 @@ public class KeplerGrid : TemplatedControl
             _rowsPresenter.RenderTransform = _rowsTransform;
             _rowsPresenter.RowProvider = _provider;
             _rowsPresenter.Columns = Columns;
+            _rowsPresenter.Selection = _selection;
+            _rowsPresenter.SelectionUnit = SelectionUnit;
             _rowsPresenter.PropertyChanged -= OnSurfacePropertyChanged;
             _rowsPresenter.PropertyChanged += OnSurfacePropertyChanged;
         }
@@ -332,10 +554,47 @@ public class KeplerGrid : TemplatedControl
 
     /// <summary>
     /// The view's items changed under the grid (an edit on a live source, a sort or filter
-    /// reset): the rows surface re-realizes, since kept indexes can alias other items.
+    /// reset): the selection shifts with the moved indexes, a reset remaps it by item identity
+    /// (SelectedItems holds the references), and the rows surface re-realizes, since kept
+    /// indexes can alias other items.
     /// </summary>
-    private void OnViewItemsChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+    private void OnViewItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        switch (e.Action)
+        {
+            case NotifyCollectionChangedAction.Add:
+                _selection.ItemsInserted(e.NewStartingIndex, e.NewItems?.Count ?? 0);
+                break;
+            case NotifyCollectionChangedAction.Remove:
+                _selection.ItemsRemoved(e.OldStartingIndex, e.OldItems?.Count ?? 0);
+                break;
+            case NotifyCollectionChangedAction.Replace:
+                _selection.ItemsRemoved(e.OldStartingIndex, e.OldItems?.Count ?? 0);
+                _selection.ItemsInserted(e.OldStartingIndex, e.NewItems?.Count ?? 0);
+                break;
+            case NotifyCollectionChangedAction.Move:
+                _selection.ItemsRemoved(e.OldStartingIndex, 1);
+                _selection.ItemsInserted(e.NewStartingIndex, 1);
+                break;
+            case NotifyCollectionChangedAction.Reset:
+                RemapSelectionByItems();
+                break;
+        }
+
         _rowsPresenter?.InvalidateRows();
+        SyncSelectionProjections();
+    }
+
+    /// <summary>Rebuilds the selection from the item references after a view reset.</summary>
+    private void RemapSelectionByItems()
+    {
+        var references = _selectedItems.Snapshot();
+        _selection.Reset();
+
+        _selection.ResetRows(references
+            .Select(item => _view.IndexOf(item!))
+            .Where(index => index >= 0));
+    }
 
     /// <summary>Auto-generates columns (when allowed) and resolves every column's <see cref="Column.ItemProperty"/>.</summary>
     private void RefreshColumns()
@@ -371,4 +630,80 @@ public class KeplerGrid : TemplatedControl
     }
 
     protected override AutomationPeer OnCreateAutomationPeer() => new KeplerGridAutomationPeer(this);
+
+    /// <summary>
+    /// The <see cref="KeplerGrid.SelectedItems"/> list: reads are plain reads of the projection;
+    /// writes go through the selection (replacing in single mode), so the list, the ranges and
+    /// the visuals stay one truth.
+    /// </summary>
+    private sealed class SelectedItemList : IList
+    {
+        private readonly KeplerGrid _grid;
+        private List<object?> _items = new();
+
+        public SelectedItemList(KeplerGrid grid) => _grid = grid;
+
+        public int Count => _items.Count;
+
+        public bool IsSynchronized => false;
+
+        public object SyncRoot => this;
+
+        public bool IsReadOnly => false;
+
+        public bool IsFixedSize => false;
+
+        public object? this[int index]
+        {
+            get => _items[index];
+            set => throw new NotSupportedException("Selected items are replaced through the selection, not assigned.");
+        }
+
+        public int Add(object? value)
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            var index = _grid.ResolveViewIndex(value);
+            if (_grid.SelectionMode == SelectionMode.Single)
+            {
+                _grid._selection.ReplaceRows(new IndexRange(index, index), SelectionReason.Programmatic);
+            }
+            else
+            {
+                _grid._selection.AddRows(new IndexRange(index, index), SelectionReason.Programmatic);
+            }
+
+            return index;
+        }
+
+        public void Clear() => _grid.ClearSelection();
+
+        public bool Contains(object? value) =>
+            value is not null
+            && _grid._view.IndexOf(value) is var index
+            && index >= 0
+            && _grid._selection.CoveredRows.Any(r => r.Contains(index));
+
+        public int IndexOf(object? value) => _items.IndexOf(value);
+
+        public void CopyTo(Array array, int index) => ((ICollection)_items).CopyTo(array, index);
+
+        public IEnumerator GetEnumerator() => _items.GetEnumerator();
+
+        public void Insert(int index, object? value) => throw new NotSupportedException("Append through Add.");
+
+        public void Remove(object? value)
+        {
+            ArgumentNullException.ThrowIfNull(value);
+            var viewIndex = _grid.ResolveViewIndex(value);
+            _grid._selection.RemoveRows(new IndexRange(viewIndex, viewIndex), SelectionReason.Programmatic);
+        }
+
+        public void RemoveAt(int index) => Remove(_items[index]);
+
+        /// <summary>Replaces the backing items from an enumeration of view indexes (projection sync).</summary>
+        internal void ResetFrom(IEnumerable<object?> items) => _items = items.ToList();
+
+        /// <summary>The currently projected items — the item references a reset remaps through.</summary>
+        internal object?[] Snapshot() => _items.ToArray();
+    }
 }

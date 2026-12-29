@@ -134,6 +134,7 @@ public sealed partial class DataGridCollectionView :
         }
 
         DetachSource();
+        EndTransactions();
 
         Source = source;
         var newType = ItemTypeResolver.Resolve(source, itemType);
@@ -169,6 +170,7 @@ public sealed partial class DataGridCollectionView :
 
     private void RefreshCore()
     {
+        EndTransactions();
         _allItems = EnumerateSource();
         ReconcileAdmission();
         _tracker.Reconcile(_allItems);
@@ -410,6 +412,7 @@ public sealed partial class DataGridCollectionView :
     /// <summary>Re-reads the source and reconciles item tracking without raising notifications.</summary>
     private void ResyncAll()
     {
+        EndTransactions();
         _allItems = EnumerateSource();
         ReconcileAdmission();
         _tracker.Reconcile(_allItems);

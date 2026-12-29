@@ -10,7 +10,17 @@ jobs:
   build-test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # The repository uses the SHA-256 object format, which actions/checkout does not support
+      # yet: its fetch runs with a sha1-assuming client and fails with "couldn't find remote
+      # ref <sha>". A plain git clone negotiates the object format like any other client, so
+      # the checkout is done by hand: clone the default branch, fetch the event's ref, check
+      # out the exact commit.
+      - name: Checkout
+        run: |
+          REPO="${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git"
+          git clone --depth=1 "https://x-access-token:${{ github.token }}@${REPO}" .
+          git fetch --depth=1 origin "$GITHUB_REF"
+          git checkout --force FETCH_HEAD
 
       - name: Setup .NET
         uses: actions/setup-dotnet@v4

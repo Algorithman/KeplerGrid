@@ -169,6 +169,7 @@ public sealed partial class DataGridCollectionView :
         _items = EnumerateSource();
         if (SortDescriptions.Count > 0) _items.Sort(CreateSnapshotComparer());
         _tracker.Reconcile(_items);
+        ResetDistinctValues();
         OnCountChanged();
         OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
     }
@@ -348,15 +349,24 @@ public sealed partial class DataGridCollectionView :
         }
     }
 
-    private void Track(object? item) => _tracker.Track(item);
+    private void Track(object? item)
+    {
+        _tracker.Track(item);
+        if (item is not null) TrackDistinctAdd(item);
+    }
 
-    private void Untrack(object? item) => _tracker.Untrack(item);
+    private void Untrack(object? item)
+    {
+        _tracker.Untrack(item);
+        if (item is not null) TrackDistinctRemove(item);
+    }
 
     /// <summary>Re-reads the source and reconciles item tracking without raising notifications.</summary>
     private void ResyncAll()
     {
         _items = EnumerateSource();
         _tracker.Reconcile(_items);
+        ResetDistinctValues();
     }
 
     private void OnTrackedItemPropertyChanged(ItemPropertyChangedEventArgs e)
@@ -373,6 +383,7 @@ public sealed partial class DataGridCollectionView :
         }
 
         ItemPropertyChanged?.Invoke(this, e with { Index = index });
+        TrackDistinctPropertyChange(e.Item, e.PropertyName);
 
         // If a sort key changed, the item may belong elsewhere now.
         if (SortDescriptions.Count > 0 && (e.PropertyName is null || SortIndex.Contains(e.PropertyName)))

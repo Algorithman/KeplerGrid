@@ -195,6 +195,20 @@ public sealed record ItemProperty
     /// <summary>The directions successive header clicks cycle through. <see langword="null"/> means <see cref="SortDirectionCycle.Default"/>.</summary>
     public SortDirectionCycle? SortDirectionCycle { get; set; }
 
+    // ---- Distinct values (behavioral) -------------------------------------------------------
+
+    /// <summary>Maximum number of distinct values offered for auto-filtering; 0 for unlimited. Default 0.</summary>
+    public int MaxDistinctValues { get; set; }
+
+    /// <summary>
+    /// Equality used to decide whether two values are the same distinct value. <see langword="null"/>
+    /// uses the default equality. Accepts any <see cref="IEqualityComparer"/> (e.g. <see cref="StringComparer.OrdinalIgnoreCase"/>)).
+    /// </summary>
+    public IEqualityComparer? DistinctValuesEqualityComparer { get; set; }
+
+    /// <summary>Ordering of distinct values in the auto-filter list. <see langword="null"/> falls back to <see cref="SortComparer"/>, then the default comparison.</summary>
+    public IComparer? DistinctValuesSortComparer { get; set; }
+
     /// <summary><see langword="true"/> once this property has been added to a collection and can no longer be configured.</summary>
     public bool IsSealed { get; private set; }
 

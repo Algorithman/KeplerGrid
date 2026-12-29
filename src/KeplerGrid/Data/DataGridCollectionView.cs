@@ -106,8 +106,10 @@ public sealed partial class DataGridCollectionView :
         AutoCreateItemProperties = autoCreateItemProperties;
         ItemProperties.ItemType = ItemType = ItemTypeResolver.Resolve(source, itemType);
         RebuildItemProperties();
-        _items = EnumerateSource();
-        _tracker.Reconcile(_items);
+        _allItems = EnumerateSource();
+        _items = new List<object>(_allItems);
+        ListenToProperties();
+        _tracker.Reconcile(_allItems);
         AttachSource();
     }
 
@@ -166,9 +168,9 @@ public sealed partial class DataGridCollectionView :
 
     private void RefreshCore()
     {
-        _items = EnumerateSource();
-        if (SortDescriptions.Count > 0) _items.Sort(CreateSnapshotComparer());
-        _tracker.Reconcile(_items);
+        _allItems = EnumerateSource();
+        ReconcileAdmission();
+        _tracker.Reconcile(_allItems);
         ResetDistinctValues();
         OnCountChanged();
         OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
@@ -265,53 +267,57 @@ public sealed partial class DataGridCollectionView :
             return;   // batched into the scope's single Reset
         }
 
+        // Source indices index the SOURCE. When no filter is active the view mirrors the source
+        // 1:1 so index-based fast paths apply; otherwise admission decides membership.
+        var mirrored = !IsFiltered;
+
         switch (e.Action)
         {
             case NotifyCollectionChangedAction.Add:
-                if (SortDescriptions.Count > 0)
+                if (e.NewStartingIndex >= 0 && e.NewItems is { Count: > 0 })
                 {
-                    // Sorted view: every item lands at its own position.
-                    foreach (var newItem in e.NewItems!.Cast<object>()) InsertSorted(newItem);
-                }
-                else if (e.NewStartingIndex >= 0 && e.NewItems is { Count: > 0 })
-                {
-                    _items.InsertRange(e.NewStartingIndex, e.NewItems.Cast<object>());
-                    foreach (var newItem in e.NewItems!) Track(newItem);
-                    OnCountChanged();
-                    OnCollectionChanged(e);
+                    _allItems.InsertRange(Math.Min(e.NewStartingIndex, _allItems.Count), e.NewItems.Cast<object>());
                 }
                 else
                 {
-                    ResyncAll();
-                    OnCountChanged();
-                    OnCollectionChanged(e);
+                    _allItems = EnumerateSource();
+                }
+
+                foreach (var newItem in e.NewItems!.Cast<object>())
+                {
+                    if (mirrored && SortDescriptions.Count == 0 && e.NewStartingIndex >= 0)
+                    {
+                        _items.Insert(e.NewStartingIndex + e.NewItems!.IndexOf(newItem), newItem);
+                        Track(newItem);
+                        OnCountChanged();
+                        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Add, newItem, e.NewStartingIndex + e.NewItems!.IndexOf(newItem)));
+                    }
+                    else
+                    {
+                        TryAdmit(newItem);
+                    }
                 }
 
                 break;
 
             case NotifyCollectionChangedAction.Remove:
-                if (SortDescriptions.Count > 0)
+                if (e.OldStartingIndex >= 0 && e.OldItems is { Count: > 0 })
                 {
-                    // View indices differ from source indices when sorted: remove by identity.
                     foreach (var oldItem in e.OldItems!.Cast<object>())
                     {
+                        var allIndex = _allItems.IndexOf(oldItem);
+                        if (allIndex >= 0) _allItems.RemoveAt(allIndex);
+
                         var index = _items.IndexOf(oldItem);
                         if (index >= 0)
                         {
                             _items.RemoveAt(index);
-                            Untrack(oldItem);
+                            OnCountChanged();
                             OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, oldItem, index));
                         }
-                    }
 
-                    OnCountChanged();
-                }
-                else if (e.OldStartingIndex >= 0 && e.OldItems is { Count: > 0 })
-                {
-                    _items.RemoveRange(e.OldStartingIndex, e.OldItems.Count);
-                    foreach (var oldItem in e.OldItems!) Untrack(oldItem);
-                    OnCountChanged();
-                    OnCollectionChanged(e);
+                        Untrack(oldItem);
+                    }
                 }
                 else
                 {
@@ -323,21 +329,53 @@ public sealed partial class DataGridCollectionView :
                 break;
 
             case NotifyCollectionChangedAction.Replace:
-                if (e.NewStartingIndex >= 0 && e.NewItems is { Count: > 0 })
+                if (e.NewStartingIndex >= 0 && e.NewItems is { Count: > 0 } && mirrored && SortDescriptions.Count == 0)
                 {
                     for (var i = 0; i < e.NewItems.Count; i++)
                     {
-                        Untrack(_items[e.NewStartingIndex + i]);
-                        _items[e.NewStartingIndex + i] = e.NewItems[i]!;
-                        Track(_items[e.NewStartingIndex + i]);
+                        var oldItem = _items[e.NewStartingIndex + i];
+                        var newItem = e.NewItems[i]!;
+                        Untrack(oldItem);
+                        _allItems[e.NewStartingIndex + i] = newItem;
+                        _items[e.NewStartingIndex + i] = newItem;
+                        Track(newItem);
                     }
+
+                    OnCollectionChanged(e);
                 }
                 else
                 {
-                    ResyncAll();
+                    // Sorted or filtered: update the source mirror, then re-derive.
+                    if (e.NewStartingIndex >= 0 && e.NewItems is { Count: > 0 })
+                    {
+                        for (var i = 0; i < e.NewItems.Count; i++)
+                        {
+                            var at = e.NewStartingIndex + i;
+                            if (at < _allItems.Count)
+                            {
+                                Untrack(_allItems[at]);
+                                _allItems[at] = e.NewItems[i]!;
+                            }
+                            else
+                            {
+                                _allItems.Add(e.NewItems[i]!);
+                            }
+
+                            Track(e.NewItems[i]!);
+                        }
+                    }
+                    else
+                    {
+                        _allItems = EnumerateSource();
+                    }
+
+                    ReconcileAdmission();
+                    _tracker.Reconcile(_allItems);
+                    ResetDistinctValues();
+                    OnCountChanged();
+                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
                 }
 
-                OnCollectionChanged(e);
                 break;
 
             default:
@@ -364,8 +402,9 @@ public sealed partial class DataGridCollectionView :
     /// <summary>Re-reads the source and reconciles item tracking without raising notifications.</summary>
     private void ResyncAll()
     {
-        _items = EnumerateSource();
-        _tracker.Reconcile(_items);
+        _allItems = EnumerateSource();
+        ReconcileAdmission();
+        _tracker.Reconcile(_allItems);
         ResetDistinctValues();
     }
 
@@ -376,10 +415,34 @@ public sealed partial class DataGridCollectionView :
             return;   // the scope's Reset supersedes per-item relays
         }
 
+        // Under a filter, a changed property may move the item in or out of the view.
+        if (IsFiltered && (e.PropertyName is null || _filterAffects(e.PropertyName)))
+        {
+            var wasIn = _items.Contains(e.Item);
+            var passes = PassesFilter(e.Item);
+            if (wasIn != passes)
+            {
+                if (wasIn)
+                {
+                    var at = _items.IndexOf(e.Item);
+                    _items.RemoveAt(at);
+                    OnCountChanged();
+                    OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Remove, e.Item, at));
+                }
+                else
+                {
+                    InsertInSourceOrder(e.Item);
+                }
+
+                TrackDistinctPropertyChange(e.Item, e.PropertyName);
+                return;
+            }
+        }
+
         var index = _items.IndexOf(e.Item);
         if (index < 0)
         {
-            return;   // no longer in view (or never was)
+            return;   // filtered out and stays out
         }
 
         ItemPropertyChanged?.Invoke(this, e with { Index = index });

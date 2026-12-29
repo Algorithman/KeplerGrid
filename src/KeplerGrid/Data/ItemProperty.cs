@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Reflection;
 
@@ -208,6 +209,71 @@ public sealed record ItemProperty
 
     /// <summary>Ordering of distinct values in the auto-filter list. <see langword="null"/> falls back to <see cref="SortComparer"/>, then the default comparison.</summary>
     public IComparer? DistinctValuesSortComparer { get; set; }
+
+    /// <summary>Which items contribute to the distinct values of this property when filters are active.</summary>
+    public DistinctValuesConstraint DistinctValuesConstraint { get; set; } = DistinctValuesConstraint.All;
+
+    // ---- Filtering (behavioral) ---------------------------------------------------------------
+
+    /// <summary>
+    /// Projects a raw value to the text the user sees. Used by text criteria (Contains, StartsWith,
+    /// EndsWith) and by search. Defaults to <see cref="Converter"/> then <see cref="object.ToString"/>.
+    /// Override when a cell shows something other than the raw value (a month name, an FK display value).
+    /// </summary>
+    public Func<object?, string?>? DisplayTextConverter { get; set; }
+
+    /// <summary>The operator a bare value typed in the filter row means for this property. Default <see cref="FilterOperator.Contains"/>.</summary>
+    public FilterOperator DefaultFilterOperator { get; set; } = FilterOperator.Contains;
+
+    /// <summary>Whether the auto-filter dropdown is offered for this property.</summary>
+    public bool AllowAutoFilter { get; set; } = true;
+
+    /// <summary>Whether the advanced filter editor is offered for this property.</summary>
+    public bool AllowAdvancedFilter { get; set; } = true;
+
+    FilterCriterion? _filterCriterion;
+
+    /// <summary>The criterion items must satisfy for this property, or <see langword="null"/> for none.</summary>
+    public FilterCriterion? FilterCriterion
+    {
+        get => _filterCriterion;
+        set
+        {
+            if (ReferenceEquals(_filterCriterion, value)) return;
+            _filterCriterion = value;
+            FilterCriterionChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    /// <summary>Raised when <see cref="FilterCriterion"/> changes.</summary>
+    public event EventHandler? FilterCriterionChanged;
+
+    ObservableCollection<object?>? _autoFilterValues;
+
+    /// <summary>
+    /// The checked values of the auto-filter dropdown. An item passes when its value for this
+    /// property equals any of them; an empty list means no auto-filter. May contain <see langword="null"/>.
+    /// </summary>
+    public ObservableCollection<object?> AutoFilterValues => _autoFilterValues ??= CreateAutoFilterValues();
+
+    /// <summary>Raised when <see cref="AutoFilterValues"/> changes.</summary>
+    public event EventHandler? AutoFilterValuesChanged;
+
+    private ObservableCollection<object?> CreateAutoFilterValues()
+    {
+        var values = new ObservableCollection<object?>();
+        values.CollectionChanged += (_, _) => AutoFilterValuesChanged?.Invoke(this, EventArgs.Empty);
+        return values;
+    }
+
+    /// <summary>Projects a value to display text using <see cref="DisplayTextConverter"/>, then <see cref="Converter"/>, then <see cref="object.ToString"/>.</summary>
+    public string? GetDisplayText(object? value)
+    {
+        if (value is null) return null;
+        if (DisplayTextConverter is not null) return DisplayTextConverter(value);
+        if (Converter is not null) return Converter.Convert(value, ConverterCulture)?.ToString();
+        return value.ToString();
+    }
 
     /// <summary><see langword="true"/> once this property has been added to a collection and can no longer be configured.</summary>
     public bool IsSealed { get; private set; }

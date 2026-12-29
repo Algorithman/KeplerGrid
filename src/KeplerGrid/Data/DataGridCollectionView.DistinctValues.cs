@@ -158,7 +158,7 @@ public sealed partial class DataGridCollectionView
         if (!_distinctValues.TryGetValue(property.Name, out var values))
         {
             values = new DistinctValues(property);
-            foreach (var item in _items) values.Add(property.GetValue(item));
+            Rebuild(values);
             _distinctValues[property.Name] = values;
             _distinctValuesSnapshot[property.Name] = values.Values;
         }
@@ -186,15 +186,48 @@ public sealed partial class DataGridCollectionView
 
     // ---- Incremental maintenance (called by the view's item tracking) ------------------------
 
+    /// <summary>Whether <paramref name="item"/> contributes to <paramref name="property"/>'s distinct values under its constraint.</summary>
+    private bool ContributesTo(ItemProperty property, object item)
+    {
+        switch (property.DistinctValuesConstraint)
+        {
+            case DistinctValuesConstraint.All:
+                return true;
+            case DistinctValuesConstraint.Filtered:
+                return (_filter is null || _filter(item)) && PassesAutoFilter(item, property) && PassesCriteria(item, property);
+            case DistinctValuesConstraint.FilteredWithAllFilters:
+                return PassesFilter(item);
+            default:
+                return true;
+        }
+    }
+
+    private void Rebuild(DistinctValues values)
+    {
+        values.Clear();
+        foreach (var item in _allItems)
+        {
+            if (ContributesTo(values.Property, item)) values.Add(values.Property.GetValue(item));
+        }
+    }
+
     private void TrackDistinctAdd(object item)
     {
-        foreach (var values in _distinctValues.Values) values.Add(values.Property.GetValue(item));
+        foreach (var values in _distinctValues.Values)
+        {
+            if (ContributesTo(values.Property, item)) values.Add(values.Property.GetValue(item));
+        }
+
         NotifyDistinctChangedIfNecessary();
     }
 
     private void TrackDistinctRemove(object item)
     {
-        foreach (var values in _distinctValues.Values) values.Remove(values.Property.GetValue(item));
+        foreach (var values in _distinctValues.Values)
+        {
+            if (ContributesTo(values.Property, item)) values.Remove(values.Property.GetValue(item));
+        }
+
         NotifyDistinctChangedIfNecessary();
     }
 
@@ -206,8 +239,7 @@ public sealed partial class DataGridCollectionView
             if (propertyName is not null && !string.Equals(values.Property.Name, propertyName, StringComparison.OrdinalIgnoreCase)) continue;
 
             // Re-read the current value; we cannot know the previous one, so rebuild that set.
-            values.Clear();
-            foreach (var i in _items) values.Add(values.Property.GetValue(i));
+            Rebuild(values);
         }
 
         NotifyDistinctChangedIfNecessary();
@@ -234,11 +266,7 @@ public sealed partial class DataGridCollectionView
         // Snapshot changed wholesale: rebuild every materialized set against the new items.
         if (_distinctValues.Count == 0) return;
 
-        foreach (var values in _distinctValues.Values)
-        {
-            values.Clear();
-            foreach (var item in _items) values.Add(values.Property.GetValue(item));
-        }
+        foreach (var values in _distinctValues.Values) Rebuild(values);
 
         NotifyDistinctChangedIfNecessary();
     }

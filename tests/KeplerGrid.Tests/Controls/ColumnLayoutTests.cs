@@ -118,4 +118,51 @@ public class ColumnLayoutTests
         Assert.Equal(0, ColumnLayout.TotalWidth(slots));
         Assert.Equal((0, 0), ColumnLayout.GetVisibleRange(slots, 0, 300));
     }
+
+    // ---- Star redistribution ------------------------------------------------------------------
+
+    [Fact]
+    public void A_capped_star_redistributes_its_share_to_the_remaining_stars()
+    {
+        var slots = ColumnLayout.Measure([Star("A", 1, maxWidth: 50), Star("B", 1)], 300);
+
+        Assert.Equal(50, slots[0].Width);
+        Assert.Equal(250, slots[1].Width);
+    }
+
+    [Fact]
+    public void A_floored_star_takes_what_the_others_give_up()
+    {
+        var slots = ColumnLayout.Measure([Star("A", 1, minWidth: 200), Star("B", 1)], 300);
+
+        Assert.Equal(200, slots[0].Width);
+        Assert.Equal(100, slots[1].Width);
+    }
+
+    [Fact]
+    public void Redistribution_keeps_the_ratio_among_unclamped_stars()
+    {
+        var slots = ColumnLayout.Measure([Star("A", 2, maxWidth: 100), Star("B", 1), Star("C", 1)], 400);
+
+        Assert.Equal(100, slots[0].Width);
+        Assert.Equal(150, slots[1].Width);
+        Assert.Equal(150, slots[2].Width);
+    }
+
+    [Fact]
+    public void Chained_clamps_resolve_in_sequence()
+    {
+        var slots = ColumnLayout.Measure([Star("A", 1, maxWidth: 50), Star("B", 1, maxWidth: 60), Star("C", 1)], 300);
+
+        Assert.Equal([50d, 60d, 190d], slots.Select(s => s.Width));
+    }
+
+    [Fact]
+    public void Zero_weight_stars_still_clamp_to_their_min()
+    {
+        var slots = ColumnLayout.Measure([Star("A", 0, minWidth: 30), Star("B", 1)], 300);
+
+        Assert.Equal(30, slots[0].Width);
+        Assert.Equal(270, slots[1].Width);
+    }
 }

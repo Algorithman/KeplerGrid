@@ -1,3 +1,4 @@
+using System;
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using Avalonia;
@@ -93,6 +94,33 @@ public class Column : AvaloniaObject
     /// </summary>
     public ItemProperty? ItemProperty { get; internal set; }
 
+    /// <summary>The column collection this column currently belongs to, if any. Managed by the collection.</summary>
+    internal ColumnCollection? Owner { get; set; }
+
+    /// <summary>
+    /// The column's display position among the grid's columns (0-based). Hidden columns keep
+    /// their position. Assigning moves the column within its collection; the value is clamped
+    /// to the collection's bounds.
+    /// </summary>
+    public int VisiblePosition
+    {
+        get => Owner?.IndexOf(this) ?? -1;
+        set
+        {
+            if (Owner is null)
+            {
+                throw new InvalidOperationException("The column is not attached to a grid's column collection.");
+            }
+
+            var index = Math.Clamp(value, 0, Owner.Count - 1);
+            var current = Owner.IndexOf(this);
+            if (index != current)
+            {
+                Owner.Move(current, index);
+            }
+        }
+    }
+
     /// <summary>The header text this column displays.</summary>
     public string? EffectiveTitle => Title ?? ItemProperty?.Title ?? FieldName;
 
@@ -123,6 +151,32 @@ public sealed class ColumnCollection : ObservableCollection<Column>
             throw new InvalidOperationException($"A column for '{item.FieldName}' is already in the collection.");
         }
 
+        item.Owner = this;
         base.InsertItem(index, item);
+    }
+
+    protected override void RemoveItem(int index)
+    {
+        this[index].Owner = null;
+        base.RemoveItem(index);
+    }
+
+    protected override void SetItem(int index, Column item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        this[index].Owner = null;
+        item.Owner = this;
+        base.SetItem(index, item);
+    }
+
+    protected override void ClearItems()
+    {
+        foreach (var column in this)
+        {
+            column.Owner = null;
+        }
+
+        base.ClearItems();
     }
 }

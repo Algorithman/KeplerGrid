@@ -18,9 +18,8 @@ public readonly record struct ColumnSlot(Column Column, double X, double Width);
 /// logic — the presenter consumes the slots for cell realization and arrangement.
 /// </summary>
 /// <remarks>
-/// Clamping a star column does not redistribute the freed space to the others yet; that
-/// refinement lands with the column-resize work (M10). Auto widths behave as one star until
-/// content-based sizing arrives.
+/// Clamping a star column redistributes its freed (or missing) space to the remaining stars
+/// exactly. Auto widths behave as one star until content-based sizing arrives.
 /// </remarks>
 public static class ColumnLayout
 {
@@ -61,13 +60,16 @@ public static class ColumnLayout
         if (starTotal > 0)
         {
             var remaining = Math.Max(0, availableWidth - fixedTotal);
+            List<int> active = new();
             for (var i = 0; i < visible.Count; i++)
             {
                 if (isStar[i])
                 {
-                    widths[i] = Clamp(remaining * (starShares[i] / starTotal), visible[i]);
+                    active.Add(i);
                 }
             }
+
+            DistributeStarWidths(visible, active, starShares, widths, remaining);
         }
 
         List<ColumnSlot> slots = new(visible.Count);
@@ -123,5 +125,66 @@ public static class ColumnLayout
         var min = Math.Max(0, column.MinWidth);
         var max = Math.Max(min, column.MaxWidth);
         return Math.Clamp(value, min, max);
+    }
+
+    /// <summary>
+    /// Distributes <paramref name="left"/> width over the star columns, weighted by their star
+    /// value and bounded by each column's <see cref="Column.MinWidth"/>/<see cref="Column.MaxWidth"/>.
+    /// The exact solution: every active column gets its weighted share; columns whose share
+    /// violates a bound are fixed to the bound and their excess (or shortfall) is handed back to
+    /// the rest, one clamp per pass until the shares hold.
+    /// </summary>
+    private static void DistributeStarWidths(
+        IReadOnlyList<Column> visible, List<int> active, double[] starShares, double[] widths, double left)
+    {
+        while (active.Count > 0)
+        {
+            var weight = 0d;
+            foreach (var i in active)
+            {
+                weight += starShares[i];
+            }
+
+            if (weight <= 0)
+            {
+                // Only zero-weight stars remain: they carry no share, but still take their minimum.
+                foreach (var i in active)
+                {
+                    widths[i] = Clamp(0, visible[i]);
+                }
+
+                return;
+            }
+
+            var lambda = left / weight;
+            List<int> violators = new();
+            foreach (var i in active)
+            {
+                var share = lambda * starShares[i];
+                var min = Math.Max(0, visible[i].MinWidth);
+                var max = Math.Max(min, visible[i].MaxWidth);
+                if (share < min || share > max)
+                {
+                    violators.Add(i);
+                }
+            }
+
+            if (violators.Count == 0)
+            {
+                foreach (var i in active)
+                {
+                    widths[i] = lambda * starShares[i];
+                }
+
+                return;
+            }
+
+            foreach (var i in violators)
+            {
+                widths[i] = Clamp(lambda * starShares[i], visible[i]);
+                left -= widths[i];
+                active.Remove(i);
+            }
+        }
     }
 }

@@ -32,42 +32,59 @@ public class RowContainer : Panel
     public IReadOnlyCollection<CellContainer> Cells => _cells.Values;
 
     /// <summary>
-    /// Re-plans the row's cells against <paramref name="slots"/> restricted to the visible
-    /// <paramref name="window"/>. Returns <see langword="true"/> when any cell was added or
-    /// released, i.e. the row needs its content refreshed through the provider.
+    /// Reconciles the row's cells with the columns visible in <paramref name="window"/>,
+    /// identified by column, not by slot position: the slot list itself mutates as columns are
+    /// hidden, reordered or resized, so positional plans would alias the wrong columns. Returns
+    /// <see langword="true"/> when any cell was added or released, i.e. the row needs its
+    /// content refreshed through the provider.
     /// </summary>
     public bool UpdateCells(IReadOnlyList<ColumnSlot> slots, (int First, int Count) window, CellPools pools)
     {
         _slots = slots;
 
-        var plan = ViewportPlanner.Plan(_window.First, _window.Count, window.First, window.Count, slots.Count);
-        if (plan.Realize.Count == 0 && plan.Release.Count == 0)
+        var visible = new List<ColumnSlot>();
+        var visibleColumns = new HashSet<Column>();
+        for (var i = window.First; i < window.First + window.Count; i++)
         {
-            _window = window;
-            return false;
+            visible.Add(slots[i]);
+            visibleColumns.Add(slots[i].Column);
         }
 
-        foreach (var slotIndex in plan.Release)
+        List<Column> released = new();
+        foreach (var pair in _cells)
         {
-            var column = slots[slotIndex].Column;
+            if (!visibleColumns.Contains(pair.Key))
+            {
+                released.Add(pair.Key);
+            }
+        }
+
+        foreach (var column in released)
+        {
             var cell = _cells[column];
             _cells.Remove(column);
             Children.Remove(cell);
             pools.Return(column, cell);
         }
 
-        foreach (var slotIndex in plan.Realize)
+        var added = 0;
+        foreach (var slot in visible)
         {
-            var slot = slots[slotIndex];
+            if (_cells.ContainsKey(slot.Column))
+            {
+                continue;
+            }
+
             var cell = pools.Get(slot.Column);
             cell.Column = slot.Column;
             cell.ContentTemplate = slot.Column.CellTemplate;
             _cells[slot.Column] = cell;
             Children.Add(cell);
+            added++;
         }
 
         _window = window;
-        return true;
+        return added > 0 || released.Count > 0;
     }
 
     /// <summary>Returns every cell to the pools: the row leaves for the row pool empty.</summary>

@@ -1,6 +1,8 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Collections.Specialized;
+using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -34,6 +36,7 @@ public class RowsPresenter : Panel, ILogicalScrollable
     private readonly Dictionary<int, RowContainer> _containers = new();
     private readonly Stack<RowContainer> _pool = new();
     private readonly CellPools _cellPools = new();
+    private readonly HashSet<Column> _watchedColumns = new();
     private IReadOnlyList<ColumnSlot> _slots = EmptySlots;
     private (int First, int Count) _columnsWindow;
     private double _columnsWidth;
@@ -108,9 +111,12 @@ public class RowsPresenter : Panel, ILogicalScrollable
                 oldColumns.CollectionChanged -= OnColumnsChanged;
             }
 
+            UnwatchColumns();
+
             if (change.NewValue is ColumnCollection newColumns)
             {
                 newColumns.CollectionChanged += OnColumnsChanged;
+                WatchColumns(newColumns);
             }
 
             InvalidateMeasure();
@@ -118,7 +124,92 @@ public class RowsPresenter : Panel, ILogicalScrollable
         }
     }
 
-    private void OnColumnsChanged(object? sender, NotifyCollectionChangedEventArgs e) => InvalidateRows();
+    private void OnColumnsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        switch (e.Action)
+        {
+            case NotifyCollectionChangedAction.Add:
+                WatchColumns(e.NewItems);
+                break;
+            case NotifyCollectionChangedAction.Remove:
+                UnwatchColumns(e.OldItems);
+                break;
+            case NotifyCollectionChangedAction.Replace:
+                UnwatchColumns(e.OldItems);
+                WatchColumns(e.NewItems);
+                break;
+            case NotifyCollectionChangedAction.Reset:
+                UnwatchColumns();
+                WatchColumns(Columns);
+                break;
+        }
+
+        InvalidateRows();
+    }
+
+    private void WatchColumns(IEnumerable? columns)
+    {
+        if (columns is null) return;
+        foreach (var column in columns.OfType<Column>())
+        {
+            if (_watchedColumns.Add(column))
+            {
+                column.PropertyChanged += OnColumnPropertyChanged;
+            }
+        }
+    }
+
+    private void UnwatchColumns(IEnumerable? columns)
+    {
+        if (columns is null) return;
+        foreach (var column in columns.OfType<Column>())
+        {
+            if (_watchedColumns.Remove(column))
+            {
+                column.PropertyChanged -= OnColumnPropertyChanged;
+            }
+        }
+    }
+
+    private void UnwatchColumns()
+    {
+        foreach (var column in _watchedColumns)
+        {
+            column.PropertyChanged -= OnColumnPropertyChanged;
+        }
+
+        _watchedColumns.Clear();
+    }
+
+    private void OnColumnPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == Column.WidthProperty
+            || e.Property == Column.MinWidthProperty
+            || e.Property == Column.MaxWidthProperty
+            || e.Property == Column.VisibleProperty)
+        {
+            InvalidateRows();
+        }
+        else if (e.Property == Column.CellTemplateProperty)
+        {
+            RefreshCellTemplates();
+        }
+    }
+
+    /// <summary>Applies a changed <see cref="Column.CellTemplate"/> to the already realized cells.</summary>
+    private void RefreshCellTemplates()
+    {
+        foreach (var row in _containers.Values)
+        {
+            foreach (var cell in row.Cells)
+            {
+                if (cell.Column is { } column && !ReferenceEquals(cell.ContentTemplate, column.CellTemplate))
+                {
+                    cell.ContentTemplate = column.CellTemplate;
+                }
+            }
+        }
+    }
 
     protected override Size MeasureOverride(Size availableSize)
     {
@@ -150,14 +241,16 @@ public class RowsPresenter : Panel, ILogicalScrollable
             viewportWidth = 0;
         }
 
-        _slots = Columns is not null
+        var slots = Columns is not null
             ? ColumnLayout.Measure(Columns, viewportWidth)
             : EmptySlots;
+        var slotsChanged = !ReferenceEquals(slots, _slots);
+        _slots = slots;
         _columnsWindow = ColumnLayout.GetVisibleRange(_slots, _offset.X, viewportWidth);
         _columnsWidth = ColumnLayout.TotalWidth(_slots);
 
         var (first, count) = ViewportPlanner.ComputeWindow(_offset.Y, viewportHeight, rowHeight, provider.Count);
-        ExecutePlan(provider, first, count, rowHeight);
+        ExecutePlan(provider, first, count, rowHeight, slotsChanged);
 
         return new Size(_columnsWidth, count * rowHeight);
     }
@@ -172,7 +265,7 @@ public class RowsPresenter : Panel, ILogicalScrollable
         return finalSize;
     }
 
-    private void ExecutePlan(IRowProvider provider, int first, int count, double rowHeight)
+    private void ExecutePlan(IRowProvider provider, int first, int count, double rowHeight, bool slotsChanged)
     {
         var slots = _slots;
         var plan = ViewportPlanner.Plan(FirstIndex, _containers.Count, first, count, provider.Count);
@@ -198,6 +291,7 @@ public class RowsPresenter : Panel, ILogicalScrollable
             container.Item = provider.GetItem(index);
             container.UpdateCells(slots, _columnsWindow, _cellPools);
             provider.BindRow(container, index);
+            container.InvalidateMeasure();
             container.Measure(new Size(_columnsWidth, rowHeight));
 
             _containers[index] = container;
@@ -205,13 +299,24 @@ public class RowsPresenter : Panel, ILogicalScrollable
         }
 
         // Kept rows re-plan their cells: a horizontal scroll changes the column window of every
-        // visible row, and the provider rebinds only rows whose cells actually changed.
+        // visible row, and the provider rebinds only rows whose cells actually changed. When the
+        // slot layout itself moved (a reorder or width edit), kept rows re-measure so their
+        // cells re-arrange to the new positions even though no cell was added or released.
         foreach (var index in plan.Keep)
         {
             var container = _containers[index];
-            if (container.UpdateCells(slots, _columnsWindow, _cellPools))
+            var changed = container.UpdateCells(slots, _columnsWindow, _cellPools);
+            if (changed)
             {
                 provider.BindRow(container, container.Index);
+            }
+
+            if (changed || slotsChanged)
+            {
+                // Invalidate first: a row whose layout inputs moved must re-measure and mark its
+                // arrange dirty, or the next arrange pass skips the identical rect and the cells
+                // keep their old positions.
+                container.InvalidateMeasure();
                 container.Measure(new Size(_columnsWidth, rowHeight));
             }
         }

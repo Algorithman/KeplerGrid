@@ -8,6 +8,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Threading;
 using KeplerGrid;
+using KeplerGrid.Data;
 
 namespace KeplerGrid.Controls;
 
@@ -38,6 +39,8 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
     private readonly Dictionary<int, RowContainer> _containers = new();
     private readonly Stack<RowContainer> _pool = new();
+    private readonly Dictionary<int, GroupRowContainer> _groupContainers = new();
+    private readonly Stack<GroupRowContainer> _groupPool = new();
     private readonly CellPools _cellPools = new();
     private IReadOnlyList<ColumnSlot> _slots = EmptySlots;
     private IReadOnlyList<int> _visibleIndexes = Array.Empty<int>();
@@ -83,8 +86,11 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     /// <summary>How many rows are currently realized.</summary>
     public int RealizedCount => _containers.Count;
 
-    /// <summary>The currently realized row containers.</summary>
+    /// <summary>The currently realized data-row containers (group headers are not included).</summary>
     public IReadOnlyCollection<RowContainer> RealizedRows => _containers.Values;
+
+    /// <summary>The currently realized group header containers.</summary>
+    public IReadOnlyCollection<GroupRowContainer> RealizedGroupRows => _groupContainers.Values;
 
     /// <summary>
     /// Re-realizes the rows against the current provider: call when the row set changed without
@@ -173,17 +179,26 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         var point = e.GetCurrentPoint(this);
-        if (!point.Properties.IsLeftButtonPressed || Selection is null || RowCount == 0)
+        if (!point.Properties.IsLeftButtonPressed || Selection is null || RowProvider is null || RowCount == 0)
         {
             return;
         }
 
         var hit = HitTest(e.GetPosition(this));
-        if (hit is not { } anchor)
+        if (hit is not { } visual)
         {
             return;
         }
 
+        // Group rows own their gestures (toggle, body-click selection); the item gestures
+        // operate in item-index space, so a group row press is not a selection press.
+        var itemIndex = RowProvider.GetItemIndex(visual.Row);
+        if (RowProvider.GetRowKind(visual.Row) != RowKind.Item || itemIndex is not { } itemRow)
+        {
+            return;
+        }
+
+        var anchor = (itemRow, visual.Column);
         _pressAnchor = anchor;
         _lastHit = anchor;
         _lastPointer = e.GetPosition(this);
@@ -209,7 +224,10 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
         _lastPointer = e.GetPosition(this);
         var hit = HitTest(_lastPointer);
-        _lastHit = hit ?? _lastHit;
+        if (hit is { } visual && RowProvider?.GetItemIndex(visual.Row) is { } itemRow && RowProvider!.GetRowKind(visual.Row) == RowKind.Item)
+        {
+            _lastHit = (itemRow, visual.Column);   // group rows keep the last item target
+        }
 
         // Shift and Ctrl modify on release; a plain press drag rubber-bands from the anchor.
         var modifiers = e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift);
@@ -220,7 +238,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
         if (!_rubberBanding)
         {
-            if (hit is null || (hit.Value.Row == anchor.Row && hit.Value.Column == anchor.Column))
+            if (_lastHit is not { } last || (last.Row == anchor.Row && last.Column == anchor.Column))
             {
                 return;
             }
@@ -240,7 +258,12 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
             return;
         }
 
-        var hit = HitTest(e.GetPosition(this)) ?? _lastHit;
+        var hit = HitTest(e.GetPosition(this));
+        (int Row, int Column)? target = hit is { } visual
+            && RowProvider?.GetItemIndex(visual.Row) is { } itemRow
+            && RowProvider!.GetRowKind(visual.Row) == RowKind.Item
+                ? (itemRow, visual.Column)
+                : _lastHit;
         var modifiers = e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift);
         var wasRubberBanding = _rubberBanding;
         StopAutoScroll();
@@ -253,17 +276,17 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
             return;
         }
 
-        if (modifiers != 0 && hit is { } target)
+        if (modifiers != 0 && target is { } modifiedTarget)
         {
-            ApplyModifiedClick(anchor, target, modifiers);
+            ApplyModifiedClick(anchor, modifiedTarget, modifiers);
         }
         else if (!wasRubberBanding)
         {
             // A plain click replaces the selection in both modes.
-            ApplyClick(hit ?? anchor);
+            ApplyClick(target ?? anchor);
         }
 
-        // The grid moves its currency to where the gesture landed.
+        // The grid moves its currency to where the gesture landed (in visual space).
         if (hit is { } navigated)
         {
             Navigated?.Invoke(navigated.Row, navigated.Column);
@@ -460,10 +483,15 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
         Offset = new Vector(Offset.X, Offset.Y + direction * AutoScrollRowsPerTick * RowHeight);
 
-        // The pointer is stationary but the surface moved: the row under it changed.
-        var hit = HitTest(_lastPointer) ?? _lastHit.Value;
-        _lastHit = hit;
-        ExtendRubberBand(anchor, hit);
+        // The pointer is stationary but the surface moved: the row under it changed (item space).
+        var hit = HitTest(_lastPointer);
+        (int Row, int Column)? target = hit is { } visual
+            && RowProvider?.GetRowKind(visual.Row) == RowKind.Item
+            && RowProvider.GetItemIndex(visual.Row) is { } itemRow
+                ? (itemRow, visual.Column)
+                : _lastHit;
+        _lastHit = target!.Value;
+        ExtendRubberBand(anchor, target.Value);
     }
 
     private void StopAutoScroll()
@@ -472,7 +500,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         _autoScrollTimer = null;
     }
 
-    /// <summary>Re-stamps every realized row's (and, in cell unit, cell's) selection flag.</summary>
+    /// <summary>Re-stamps every realized row's (and, in cell unit, cell's) selection flag, plus the group markers.</summary>
     internal void RefreshSelectionVisuals()
     {
         var selection = Selection;
@@ -485,13 +513,22 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         {
             ApplySelectionVisuals(row, selection);
         }
+
+        // Group headers re-bind: it recomputes their three-state markers against the selection.
+        if (RowProvider is not null)
+        {
+            foreach (var groupRow in _groupContainers.Values)
+            {
+                RowProvider.BindGroupRow(groupRow, groupRow.Index);
+            }
+        }
     }
 
     private void ApplySelectionVisuals(RowContainer row, SelectionModel selection)
     {
         if (SelectionUnit == SelectionUnit.Row)
         {
-            row.IsSelected = !SelectionSuppressed && selection.IsRowSelected(row.Index);
+            row.IsSelected = !SelectionSuppressed && row.ItemIndex >= 0 && selection.IsRowSelected(row.ItemIndex);
             return;
         }
 
@@ -505,8 +542,9 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         foreach (var cell in row.Cells)
         {
             cell.IsSelected = !SelectionSuppressed
+                && row.ItemIndex >= 0
                 && cell.Column is { } column
-                && selection.IsCellSelected(row.Index, columns.IndexOf(column));
+                && selection.IsCellSelected(row.ItemIndex, columns.IndexOf(column));
         }
     }
 
@@ -640,9 +678,19 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
     protected override Size ArrangeOverride(Size finalSize)
     {
-        foreach (RowContainer row in Children)
+        foreach (var child in Children)
         {
-            row.Arrange(new Rect(0, row.Index * RowHeight, _columnsWidth, RowHeight));
+            var index = child switch
+            {
+                RowContainer row => row.Index,
+                GroupRowContainer groupRow => groupRow.Index,
+                _ => -1,
+            };
+
+            if (index >= 0)
+            {
+                child.Arrange(new Rect(0, index * RowHeight, _columnsWidth, RowHeight));
+            }
         }
 
         return finalSize;
@@ -651,35 +699,58 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     private void ExecutePlan(IRowProvider provider, int first, int count, double rowHeight, bool slotsChanged)
     {
         var slots = _slots;
-        var plan = ViewportPlanner.Plan(FirstIndex, _containers.Count, first, count, provider.Count);
+        var realized = _containers.Count + _groupContainers.Count;
+        var plan = ViewportPlanner.Plan(FirstIndex, realized, first, count, provider.Count);
 
         foreach (var index in plan.Release)
         {
-            var container = _containers[index];
-            _containers.Remove(index);
-            container.ReleaseCells(_cellPools);
-            Children.Remove(container);
-            ResetRow(container);
-            _pool.Push(container);
+            if (_containers.Remove(index, out var container))
+            {
+                container.ReleaseCells(_cellPools);
+                Children.Remove(container);
+                ResetRow(container);
+                _pool.Push(container);
+            }
+            else if (_groupContainers.Remove(index, out var groupContainer))
+            {
+                Children.Remove(groupContainer);
+                groupContainer.Reset();
+                _groupPool.Push(groupContainer);
+            }
         }
 
         foreach (var index in plan.Realize)
         {
-            if (!_pool.TryPop(out var container))
+            if (provider.GetRowKind(index) == RowKind.Item)
             {
-                container = new RowContainer();
+                if (!_pool.TryPop(out var container))
+                {
+                    container = new RowContainer();
+                }
+
+                container.Index = index;
+                container.ItemIndex = provider.GetItemIndex(index) ?? -1;
+                container.SelectorWidth = RowSelectorWidth;
+                container.Item = provider.GetItem(index);
+                container.UpdateCells(slots, _visibleIndexes, _fixedCount, _fixedWidth, Offset.X, _cellPools);
+                provider.BindItemRow(container, index);
+                container.InvalidateMeasure();
+                container.Measure(new Size(_columnsWidth, rowHeight));
+
+                _containers[index] = container;
+                Children.Add(container);
             }
+            else
+            {
+                var container = _groupPool.TryPop(out var pooled) ? pooled : new GroupRowContainer();
+                container.Index = index;
+                provider.BindGroupRow(container, index);
+                container.InvalidateMeasure();
+                container.Measure(new Size(_columnsWidth, rowHeight));
 
-            container.Index = index;
-            container.SelectorWidth = RowSelectorWidth;
-            container.Item = provider.GetItem(index);
-            container.UpdateCells(slots, _visibleIndexes, _fixedCount, _fixedWidth, Offset.X, _cellPools);
-            provider.BindRow(container, index);
-            container.InvalidateMeasure();
-            container.Measure(new Size(_columnsWidth, rowHeight));
-
-            _containers[index] = container;
-            Children.Add(container);
+                _groupContainers[index] = container;
+                Children.Add(container);
+            }
         }
 
         // Kept rows re-plan their cells: a horizontal scroll changes the visible column set of
@@ -689,20 +760,28 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         // cell was added or released.
         foreach (var index in plan.Keep)
         {
-            var container = _containers[index];
-            var changed = container.UpdateCells(slots, _visibleIndexes, _fixedCount, _fixedWidth, Offset.X, _cellPools);
-            if (changed)
+            if (_containers.TryGetValue(index, out var container))
             {
-                provider.BindRow(container, container.Index);
-            }
+                var changed = container.UpdateCells(slots, _visibleIndexes, _fixedCount, _fixedWidth, Offset.X, _cellPools);
+                if (changed)
+                {
+                    container.ItemIndex = provider.GetItemIndex(index) ?? -1;
+                    provider.BindItemRow(container, index);
+                }
 
-            if (changed || slotsChanged)
+                if (changed || slotsChanged)
+                {
+                    // Invalidate first: a row whose layout inputs moved must re-measure and mark
+                    // its arrange dirty, or the next arrange pass skips the identical rect and
+                    // the cells keep their old positions.
+                    container.InvalidateMeasure();
+                    container.Measure(new Size(_columnsWidth, rowHeight));
+                }
+            }
+            else if (_groupContainers.TryGetValue(index, out var groupContainer))
             {
-                // Invalidate first: a row whose layout inputs moved must re-measure and mark its
-                // arrange dirty, or the next arrange pass skips the identical rect and the cells
-                // keep their old positions.
-                container.InvalidateMeasure();
-                container.Measure(new Size(_columnsWidth, rowHeight));
+                // The expansion state or the selection marker may have changed under the row.
+                provider.BindGroupRow(groupContainer, index);
             }
         }
 
@@ -722,7 +801,14 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
             _pool.Push(container);
         }
 
+        foreach (var groupContainer in _groupContainers.Values)
+        {
+            groupContainer.Reset();
+            _groupPool.Push(groupContainer);
+        }
+
         _containers.Clear();
+        _groupContainers.Clear();
         Children.Clear();
         FirstIndex = 0;
     }
@@ -731,6 +817,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     {
         container.Item = null;
         container.Index = -1;
+        container.ItemIndex = -1;
         container.IsSelected = false;
         container.IsCurrent = false;
     }

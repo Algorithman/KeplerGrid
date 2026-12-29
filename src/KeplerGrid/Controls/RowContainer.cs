@@ -67,6 +67,13 @@ public class RowContainer : Panel
     /// <summary>The row position this container currently displays; <c>-1</c> while pooled.</summary>
     public int Index { get; internal set; } = -1;
 
+    /// <summary>
+    /// The view index of the item this row displays — the identity of the visual row under
+    /// grouping, where visual positions shift with the interleaved group headers; <c>-1</c>
+    /// while pooled. Managed by the presenter.
+    /// </summary>
+    public int ItemIndex { get; internal set; } = -1;
+
     /// <summary>The item this container currently displays; <see langword="null"/> while pooled.</summary>
     public object? Item { get; internal set; }
 

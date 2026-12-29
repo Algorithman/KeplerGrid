@@ -7,6 +7,7 @@ using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
 using KeplerGrid.Controls;
+using KeplerGrid.Data;
 using Xunit;
 
 namespace KeplerGrid.Tests.Avalonia;
@@ -18,8 +19,12 @@ public class RowsPresenterTests
         public List<object> Items { get; set; } = new();
         public int Count => Items.Count;
         public object? GetItem(int index) => index >= 0 && index < Items.Count ? Items[index] : null;
+        public RowKind GetRowKind(int index) => RowKind.Item;
+        public int? GetItemIndex(int index) => index >= 0 && index < Items.Count ? index : null;
+        public int? GetVisualRow(int viewIndex) => viewIndex >= 0 && viewIndex < Items.Count ? viewIndex : null;
         public List<(RowContainer Container, int Index)> Binds { get; } = new();
-        public void BindRow(RowContainer container, int index) => Binds.Add((container, index));
+        public void BindItemRow(RowContainer container, int index) => Binds.Add((container, index));
+        public void BindGroupRow(GroupRowContainer container, int index) { }
     }
 
     private static TestProvider Provider(int count) =>

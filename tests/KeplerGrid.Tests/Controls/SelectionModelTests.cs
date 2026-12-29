@@ -298,4 +298,29 @@ public class SelectionModelTests
         Assert.Equal(SelectionCoverage.All, selection.CoverageOf(new IndexRange(1, 3)));
         Assert.Equal(SelectionCoverage.Partial, selection.CoverageOf(new IndexRange(1, 4)));
     }
+
+    // ---- Multi-range operations (a group's members are not contiguous in general) -------------
+
+    [Fact]
+    public void Replace_rows_accepts_disjoint_ranges()
+    {
+        var selection = new SelectionModel();
+
+        selection.ReplaceRows([new IndexRange(1, 2), new IndexRange(7, 7)], SelectionReason.Programmatic);
+
+        Assert.Equal(["1..2", "7"], Shape(selection));
+        Assert.True(selection.IsRowSelected(7));
+        Assert.False(selection.IsRowSelected(3));
+    }
+
+    [Fact]
+    public void Removing_multiple_spans_splits_each()
+    {
+        var selection = new SelectionModel();
+        selection.ReplaceRows([new IndexRange(1, 5), new IndexRange(8, 10)], SelectionReason.Programmatic);
+
+        selection.RemoveRows([new IndexRange(2, 3), new IndexRange(9, 9)], SelectionReason.Programmatic);
+
+        Assert.Equal(["1", "4..5", "8", "10"], Shape(selection));
+    }
 }

@@ -67,7 +67,7 @@ public class FilterDropdownTests
 
     private static Window Host(KeplerGrid grid)
     {
-        var window = new Window { Width = 400, Height = 160, Content = grid };
+        var window = new Window { Width = 400, Height = 400, Content = grid };
         window.Show();
         Dispatcher.UIThread.RunJobs();
         return window;

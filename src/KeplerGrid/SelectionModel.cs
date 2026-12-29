@@ -267,6 +267,40 @@ public sealed class SelectionModel
         ? AddRows(new IndexRange(0, itemCount - 1), reason)
         : ClearRows(reason);
 
+    /// <summary>
+    /// Replaces the whole selection with a set of ranges (normalized and merged); the added
+    /// span is reported whole and the previous selection as removed, like every replace.
+    /// </summary>
+    public bool ReplaceRows(IReadOnlyList<IndexRange> ranges, SelectionReason reason)
+    {
+        var normalized = NormalizeRowRanges(ranges.ToList());
+        var removed = _rows.ToList();
+        return CommitRows(normalized, normalized, removed, reason);
+    }
+
+    /// <summary>Cuts every span out of the selection (exact removed delta over all spans).</summary>
+    public bool RemoveRows(IReadOnlyList<IndexRange> spans, SelectionReason reason)
+    {
+        List<IndexRange> removed = new();
+        foreach (var span in spans)
+        {
+            removed.AddRange(IntersectSpan(span, _rows));
+        }
+
+        if (removed.Count == 0)
+        {
+            return false;
+        }
+
+        var newState = _rows.ToList();
+        foreach (var span in spans)
+        {
+            newState = CutSpan(newState, span);
+        }
+
+        return CommitRows(newState, Array.Empty<IndexRange>(), removed, reason);
+    }
+
     public bool ClearRows(SelectionReason reason)
     {
         if (_rows.Count == 0)

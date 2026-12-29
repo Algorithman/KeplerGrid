@@ -112,6 +112,16 @@ public class HeadersPresenter : ColumnLayoutPanel
     /// <summary>The drop boundary index of the active drag; <see langword="null"/> when not dragging.</summary>
     public int? ActiveDropIndex => _dragging || _splitterDragging ? _dropIndex : null;
 
+    /// <summary>
+    /// The grid relays header drags to the group-by area: set, the callback is asked on every
+    /// drag move whether the pointer is over the group-by area (then the strip suppresses its
+    /// own reorder mark), and again on release — a <see langword="true"/> answer consumes the
+    /// drop as a grouping change instead of a column reorder.
+    /// </summary>
+    internal Func<Column, Point, bool>? HeaderDragPreview { get; set; }
+
+    internal Func<Column, Point, bool>? HeaderDragDropped { get; set; }
+
     private HeaderRegionPanel _fixedHeaders = new();
     private HeaderRegionPanel _scrollHeaders = new();
 
@@ -500,7 +510,17 @@ public class HeadersPresenter : ColumnLayoutPanel
         // the pointer is over, then through the offset for the scroll region.
         var logicalX = position.X < _fixedWidth ? position.X : position.X + Offset.X;
         _dropIndex = GetDropIndex(logicalX);
-        UpdateDropMark();
+
+        // Over the group-by area? Then it previews there and the strip hides its own mark.
+        if (HeaderDragPreview?.Invoke(_dragColumn!, position) == true)
+        {
+            _dropMark.IsVisible = false;
+        }
+        else
+        {
+            UpdateDropMark();
+        }
+
         e.Handled = true;
     }
 
@@ -514,11 +534,17 @@ public class HeadersPresenter : ColumnLayoutPanel
         var column = _dragColumn;
         var dropIndex = _dropIndex;
         var wasDragging = _dragging;
+        var releasePosition = e.GetPosition(this);
         EndDrag();
 
         if (wasDragging && column is not null)
         {
-            MoveColumn(column, dropIndex);
+            // A drop onto the group-by area groups by the column instead of reordering it.
+            if (HeaderDragDropped?.Invoke(column, releasePosition) != true)
+            {
+                MoveColumn(column, dropIndex);
+            }
+
             e.Handled = true;
             return;
         }

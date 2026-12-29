@@ -52,6 +52,9 @@ public class KeplerGrid : TemplatedControl
     public static readonly StyledProperty<Data.AutoFilterMode> AutoFilterModeProperty =
         AvaloniaProperty.Register<KeplerGrid, Data.AutoFilterMode>(nameof(AutoFilterMode), defaultValue: Data.AutoFilterMode.And);
 
+    public static readonly StyledProperty<int> MaxGroupLevelsProperty =
+        AvaloniaProperty.Register<KeplerGrid, int>(nameof(MaxGroupLevels), defaultValue: -1);
+
     public static readonly StyledProperty<int> FixedColumnCountProperty =
         AvaloniaProperty.Register<KeplerGrid, int>(nameof(FixedColumnCount), defaultValue: 0);
 
@@ -95,10 +98,12 @@ public class KeplerGrid : TemplatedControl
     {
         IControlTemplate template = new FuncControlTemplate<KeplerGrid>((parent, nameScope) =>
         {
+            var groupBy = new GroupByPanel();
             var filterRow = new FilterRowPresenter();
             var manager = new ColumnManagerPanel();
             var headers = new HeadersPresenter();
             var rows = new RowsPresenter();
+            nameScope.Register("PART_GroupByArea", groupBy);
             nameScope.Register("PART_FilterRow", filterRow);
             nameScope.Register("PART_ColumnManager", manager);
             nameScope.Register("PART_HeadersPresenter", headers);
@@ -114,6 +119,7 @@ public class KeplerGrid : TemplatedControl
 
             // Each surface renders inside a clipping viewport; the surfaces themselves carry the
             // scroll transforms (headers only horizontal — pinned vertically — rows both ways).
+            var groupByHost = new Border { ClipToBounds = true, Child = groupBy };
             var filterHost = new Border { ClipToBounds = true, Child = filterRow };
             var headersHost = new Border { ClipToBounds = true, Child = headers };
             var rowsHost = new Border { ClipToBounds = true, Child = rows };
@@ -122,11 +128,14 @@ public class KeplerGrid : TemplatedControl
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Star));
-            Grid.SetRow(filterHost, 0);
-            Grid.SetRow(manager, 1);
-            Grid.SetRow(headersHost, 2);
-            Grid.SetRow(rowsHost, 3);
+            Grid.SetRow(groupByHost, 0);
+            Grid.SetRow(filterHost, 1);
+            Grid.SetRow(manager, 2);
+            Grid.SetRow(headersHost, 3);
+            Grid.SetRow(rowsHost, 4);
+            layout.Children.Add(groupByHost);
             layout.Children.Add(filterHost);
             layout.Children.Add(manager);
             layout.Children.Add(headersHost);
@@ -160,6 +169,7 @@ public class KeplerGrid : TemplatedControl
     private RowsPresenter? _rowsPresenter;
     private HeadersPresenter? _headersPresenter;
     private FilterRowPresenter? _filterRow;
+    private GroupByPanel? _groupByArea;
     private ColumnManagerPanel? _columnManager;
     private TranslateTransform? _rowsTransform;
 
@@ -170,6 +180,7 @@ public class KeplerGrid : TemplatedControl
         Columns.CollectionChanged += OnColumnsChanged;
         HookSortNotifications(_view);
         _view.CollectionChanged += OnViewItemsChanged;
+        _view.GroupsChanged += OnViewGroupsChanged;
         GotFocus += (_, _) => UpdateSelectionSuppression();
         LostFocus += (_, _) => UpdateSelectionSuppression();
 
@@ -231,6 +242,19 @@ public class KeplerGrid : TemplatedControl
         get => GetValue(AutoFilterModeProperty);
         set => SetValue(AutoFilterModeProperty, value);
     }
+
+    /// <summary>
+    /// Maximum number of group levels the group-by area accepts; -1 for unlimited. Mirrored
+    /// onto the view — adding a level beyond the cap is refused.
+    /// </summary>
+    public int MaxGroupLevels
+    {
+        get => GetValue(MaxGroupLevelsProperty);
+        set => SetValue(MaxGroupLevelsProperty, value);
+    }
+
+    /// <summary>The grouping levels, outermost first. Adding, moving and removing regroups the view.</summary>
+    public Data.GroupDescriptionCollection GroupDescriptions => _view.GroupDescriptions;
 
     /// <summary>How many of the first visible columns are frozen on the left while the rest scroll.</summary>
     public int FixedColumnCount
@@ -524,10 +548,10 @@ public class KeplerGrid : TemplatedControl
     public void BringItemIntoView(object item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        var index = _view.IndexOf(item);
-        if (index >= 0)
+        var visual = _provider?.GetVisualRow(_view.IndexOf(item));
+        if (visual is { } visualRow)
         {
-            _rowsPresenter?.BringIntoView(index, CurrentColumnIndex >= 0 ? CurrentColumnIndex : null);
+            _rowsPresenter?.BringIntoView(visualRow, CurrentColumnIndex >= 0 ? CurrentColumnIndex : null);
         }
     }
 
@@ -588,7 +612,7 @@ public class KeplerGrid : TemplatedControl
 
         if (_rowsPresenter is not null)
         {
-            _rowsPresenter.Current = row >= 0 ? (row, column) : null;
+            RefreshCurrentVisualRow();
         }
 
         CurrentChanged?.Invoke(this, new CurrentChangedEventArgs(newItem, reason));
@@ -617,7 +641,7 @@ public class KeplerGrid : TemplatedControl
 
         if (_rowsPresenter is not null)
         {
-            _rowsPresenter.Current = index >= 0 ? (index, CurrentColumnIndex) : null;
+            RefreshCurrentVisualRow();
         }
     }
 
@@ -664,9 +688,15 @@ public class KeplerGrid : TemplatedControl
             return;
         }
 
+        var visual = _provider?.GetVisualRow(_currentIndex);
+        if (visual is not { } visualRow)
+        {
+            return;
+        }
+
         var column = CurrentColumnIndex;
         _rowsPresenter.BringIntoView(
-            _currentIndex,
+            visualRow,
             NavigationBehavior == NavigationBehavior.RowOnly || column < 0 ? null : column);
     }
 
@@ -755,6 +785,9 @@ public class KeplerGrid : TemplatedControl
     /// <summary>The filter row, once the control template is applied. Visible while <see cref="ShowFilterRow"/> is on.</summary>
     public FilterRowPresenter? FilterRow => _filterRow;
 
+    /// <summary>The group-by area, once the control template is applied.</summary>
+    public GroupByPanel? GroupByArea => _groupByArea;
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
@@ -812,6 +845,10 @@ public class KeplerGrid : TemplatedControl
         else if (change.Property == AutoFilterModeProperty)
         {
             _view.AutoFilterMode = AutoFilterMode;
+        }
+        else if (change.Property == MaxGroupLevelsProperty)
+        {
+            _view.MaxGroupLevels = MaxGroupLevels;
         }
     }
 
@@ -1050,6 +1087,7 @@ public class KeplerGrid : TemplatedControl
         _rowsPresenter = e.NameScope.Find<RowsPresenter>("PART_RowsPresenter");
         _headersPresenter = e.NameScope.Find<HeadersPresenter>("PART_HeadersPresenter");
         _filterRow = e.NameScope.Find<FilterRowPresenter>("PART_FilterRow");
+        _groupByArea = e.NameScope.Find<GroupByPanel>("PART_GroupByArea");
         _columnManager = e.NameScope.Find<ColumnManagerPanel>("PART_ColumnManager");
 
         _rowsTransform = new TranslateTransform();
@@ -1090,6 +1128,21 @@ public class KeplerGrid : TemplatedControl
             SyncHeaderOffset();
         }
 
+        if (_groupByArea is not null)
+        {
+            _groupByArea.Columns = Columns;
+            _groupByArea.View = _view;
+        }
+
+        if (_headersPresenter is not null)
+        {
+            // The strip asks the group-by area whether a drag hovers or dropped over it.
+            _headersPresenter.HeaderDragPreview = (column, point) =>
+                _groupByArea is not null && _groupByArea.PreviewHeaderDrop(column, _headersPresenter, point);
+            _headersPresenter.HeaderDragDropped = (column, point) =>
+                _groupByArea is not null && _groupByArea.TryDropHeader(column, _headersPresenter, point);
+        }
+
         if (_columnManager is not null)
         {
             _columnManager.Columns = Columns;
@@ -1121,7 +1174,8 @@ public class KeplerGrid : TemplatedControl
     /// <summary>
     /// A pointer gesture landed on the rows: the currency follows it, per the navigation
     /// behavior. In cell selection unit the clicked cell focuses too, even under RowOnly —
-    /// the behavior gates the keyboard, not the click.
+    /// the behavior gates the keyboard, not the click. The gesture reports visual rows; the
+    /// currency lives in view indexes, so the two are mapped (a group row carries no item).
     /// </summary>
     private void OnRowsNavigated(int row, int column)
     {
@@ -1130,12 +1184,18 @@ public class KeplerGrid : TemplatedControl
             return;
         }
 
+        var viewRow = _provider?.GetItemIndex(row);
+        if (viewRow is not { } itemRow)
+        {
+            return;
+        }
+
         var carriesColumn = column >= 0
             && column != RowsPresenter.SelectorColumn
             && (NavigationBehavior != NavigationBehavior.RowOnly || SelectionUnit == SelectionUnit.Cell);
         var cellColumn = carriesColumn ? column : -1;
-        MoveCurrent(row, cellColumn, SelectionReason.PointerClick);
-        _navigationAnchor = (row, cellColumn);
+        MoveCurrent(itemRow, cellColumn, SelectionReason.PointerClick);
+        _navigationAnchor = (itemRow, cellColumn);
     }
 
     /// <summary>Slides the rows vertically with the scroll offset; horizontal movement is per region.</summary>
@@ -1192,14 +1252,18 @@ public class KeplerGrid : TemplatedControl
     {
         _view.ItemProperties.CollectionChanged -= OnItemPropertiesChanged;
         _view.CollectionChanged -= OnViewItemsChanged;
+        _view.GroupsChanged -= OnViewGroupsChanged;
 
         _view = source as DataGridCollectionView ?? new DataGridCollectionView(source);
         _view.ItemProperties.CollectionChanged += OnItemPropertiesChanged;
         _view.CollectionChanged += OnViewItemsChanged;
+        _view.GroupsChanged += OnViewGroupsChanged;
         _view.AutoFilterMode = AutoFilterMode;
+        _view.MaxGroupLevels = MaxGroupLevels;
         HookSortNotifications(_view);
 
         _provider = new ViewRowProvider(_view);
+        WireGroupProvider();
         if (_rowsPresenter is not null)
         {
             _rowsPresenter.RowProvider = _provider;
@@ -1216,7 +1280,128 @@ public class KeplerGrid : TemplatedControl
             _filterRow.View = _view;
         }
 
+        if (_groupByArea is not null)
+        {
+            _groupByArea.View = _view;
+        }
+
         RefreshColumns();
+        RebuildVisibleRows();
+    }
+
+    // ---- Grouping UI -------------------------------------------------------------------------
+
+    /// <summary>Wires the group row callbacks into the provider (expansion, body-click selection, markers).</summary>
+    private void WireGroupProvider()
+    {
+        if (_provider is not ViewRowProvider viewProvider)
+        {
+            return;
+        }
+
+        viewProvider.GroupToggleRequested = group =>
+        {
+            _view.ToggleGroupExpansion(group);
+            RebuildVisibleRows();
+        };
+        viewProvider.GroupSelectionRequested = OnGroupSelectionRequested;
+        viewProvider.GroupCoverage = GetGroupCoverage;
+    }
+
+    /// <summary>The group tree changed (levels, expansion of items, edits): rebuild the flat walk.</summary>
+    private void OnViewGroupsChanged(object? sender, EventArgs e) => RebuildVisibleRows();
+
+    /// <summary>Rebuilds the flat display walk and re-realizes the rows surface against it.</summary>
+    private void RebuildVisibleRows()
+    {
+        if (_provider is ViewRowProvider viewProvider)
+        {
+            viewProvider.SetFlatRows(_view.IsGrouped
+                ? _view.GetVisibleRows().Where(r => !r.IsGroupFooter).ToList()
+                : null);
+        }
+
+        _rowsPresenter?.InvalidateRows();
+        RefreshCurrentVisualRow();
+    }
+
+    /// <summary>Body click on a group header: none/partial coverage selects the group's rows, full coverage deselects them.</summary>
+    private void OnGroupSelectionRequested(Group group)
+    {
+        var members = MemberRanges(group);
+        if (members.Count == 0)
+        {
+            return;
+        }
+
+        if (GetGroupCoverage(group) == SelectionCoverage.All)
+        {
+            _selection.RemoveRows(members, SelectionReason.PointerClick);
+        }
+        else
+        {
+            _selection.ReplaceRows(members, SelectionReason.PointerClick);
+        }
+    }
+
+    /// <summary>A group header marker's three-state coverage over its member rows.</summary>
+    private SelectionCoverage GetGroupCoverage(Group group)
+    {
+        var members = MemberRanges(group);
+        if (members.Count == 0)
+        {
+            return SelectionCoverage.None;
+        }
+
+        var covered = 0;
+        foreach (var range in _selection.Rows)
+        {
+            foreach (var member in members)
+            {
+                var from = Math.Max(range.From, member.From);
+                var to = Math.Min(range.To, member.To);
+                if (from <= to)
+                {
+                    covered += to - from + 1;
+                }
+            }
+        }
+
+        var total = members.Sum(r => r.Count);
+        return covered == 0 ? SelectionCoverage.None
+            : covered == total ? SelectionCoverage.All
+            : SelectionCoverage.Partial;
+    }
+
+    /// <summary>
+    /// The group's member rows as normalized view-index ranges. Grouping never imposes a sort,
+    /// so members are not contiguous in general — the set is collected exactly.
+    /// </summary>
+    private List<IndexRange> MemberRanges(Group group)
+    {
+        List<IndexRange> indexes = new();
+        foreach (var item in group.Items)
+        {
+            var viewIndex = _view.IndexOf(item);
+            if (viewIndex >= 0)
+            {
+                indexes.Add(new IndexRange(viewIndex, viewIndex));
+            }
+        }
+
+        return SelectionModel.NormalizeRowRanges(indexes);
+    }
+
+    /// <summary>Pushes the current item's visual row to the surface (the flat walk moves it around).</summary>
+    private void RefreshCurrentVisualRow()
+    {
+        if (_rowsPresenter is null)
+        {
+            return;
+        }
+
+        var visual = _provider?.GetVisualRow(_currentIndex);
+        _rowsPresenter.Current = visual is { } v ? (v, CurrentColumnIndex) : null;
     }
 
     /// <summary>

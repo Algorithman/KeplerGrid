@@ -2,6 +2,7 @@ using System;
 using System.Collections.ObjectModel;
 using Avalonia.Controls;
 using KeplerGrid;
+using KeplerGrid.Data;
 
 namespace KeplerGrid.Demo;
 
@@ -106,6 +107,17 @@ public partial class MainWindow : Window
     private void OnFilterRowChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         Grid.ShowFilterRow = FilterRowCheck.IsChecked == true;
+        UpdateStatus();
+    }
+
+    private void OnGroupChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        Grid.GroupDescriptions.Clear();
+        if (GroupCheck.IsChecked == true)
+        {
+            Grid.GroupDescriptions.Add(new GroupDescription(nameof(SampleEmployee.Department)) { InitiallyExpanded = true });
+        }
+
         UpdateStatus();
     }
 }

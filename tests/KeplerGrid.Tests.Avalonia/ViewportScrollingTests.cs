@@ -64,10 +64,11 @@ public class ViewportScrollingTests
         Dispatcher.UIThread.RunJobs();
 
         var row = grid.Rows.RealizedRows.Single(r => r.Index == 2);
-        Assert.Equal(26, WindowPoint(row).Y);   // logical 48 - 48 translate, below the 26px header strip
+        var headersBottom = WindowPoint(grid.Headers!).Y + grid.Headers!.Bounds.Height;
+        Assert.Equal(headersBottom, WindowPoint(row).Y);   // logical 48 - 48 translate: flush under the header strip
 
         var header = Header(grid, "Name");
-        Assert.Equal(0, WindowPoint(header).Y); // pinned: still at the top after a vertical scroll
+        Assert.Equal(WindowPoint(grid.Headers!).Y, WindowPoint(header).Y); // pinned: still at the top after a vertical scroll
     }
 
     [AvaloniaFact]
@@ -84,7 +85,7 @@ public class ViewportScrollingTests
         var row = grid.Rows!.RealizedRows.Single(r => r.Index == 0);
         var inWindow = Cell(row, "F1").TranslatePoint(new Point(0, 0), window)!.Value;
         Assert.Equal(0, inWindow.X);
-        Assert.Equal(26, inWindow.Y);
+        Assert.Equal(WindowPoint(grid.Headers!).Y + grid.Headers!.Bounds.Height, inWindow.Y);
     }
 
     [AvaloniaFact]

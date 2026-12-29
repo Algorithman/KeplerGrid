@@ -109,10 +109,10 @@ public class FixedColumnsTests
         // The splitter sits at the fixed boundary (x = 200 with two 100px fixed columns);
         // dragging it to the boundary after F3 fixes three columns.
         var headerOrigin = WindowPoint(Header(grid, "F0"));
-        var start = new Point(headerOrigin.X + 200, 13);
+        var start = new Point(headerOrigin.X + 200, headerOrigin.Y + 13);
         window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
-        window.MouseMove(new Point(330, 13), RawInputModifiers.None);
-        window.MouseUp(new Point(330, 13), MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(new Point(330, headerOrigin.Y + 13), RawInputModifiers.None);
+        window.MouseUp(new Point(330, headerOrigin.Y + 13), MouseButton.Left, RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();
 
         Assert.Equal(3, grid.FixedColumnCount);
@@ -125,13 +125,14 @@ public class FixedColumnsTests
         var grid = PixelGrid(8, fixedCount: 2);
         var window = Host(grid);
 
-        window.MouseDown(new Point(200, 13), MouseButton.Left, RawInputModifiers.None);
-        window.MouseMove(new Point(330, 13), RawInputModifiers.None);
+        var headerY = WindowPoint(Header(grid, "F0")).Y;
+        window.MouseDown(new Point(200, headerY + 13), MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(new Point(330, headerY + 13), RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();
 
         Assert.True(grid.Headers!.IsDropMarkVisible);
 
-        window.MouseUp(new Point(330, 13), MouseButton.Left, RawInputModifiers.None);
+        window.MouseUp(new Point(330, headerY + 13), MouseButton.Left, RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();
 
         Assert.False(grid.Headers.IsDropMarkVisible);

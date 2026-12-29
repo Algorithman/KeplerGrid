@@ -3,26 +3,117 @@ using KeplerGrid.Data;
 namespace KeplerGrid.Controls;
 
 /// <summary>
-/// The row provider over a <see cref="DataGridCollectionView"/>: rows are the view's items.
-/// Binding a row refreshes every realized cell from the row's item, so recycled cells always
-/// show their current item — and cells realized mid-flight (a horizontal scroll) pick their
-/// content up from the row they landed on.
+/// The row provider over a <see cref="DataGridCollectionView"/>. Without grouping, rows are the
+/// view's items and every mapping is the identity. With grouping, the grid hands in the
+/// flattened <see cref="GroupRow"/> walk (headers interleaved, footers filtered out); the
+/// provider then serves that walk and translates between visual rows and the view's item
+/// indexes, which group rows shift. Binding a row refreshes every realized cell from the row's
+/// item, so recycled cells always show their current item — and cells realized mid-flight (a
+/// horizontal scroll) pick their content up from the row they landed on. Group rows get their
+/// callbacks wired per bind, so recycled containers are rewired every realize.
 /// </summary>
 public sealed class ViewRowProvider : IRowProvider
 {
     private readonly DataGridCollectionView _view;
+    private IReadOnlyList<GroupRow>? _flatRows;
+    private Dictionary<object, int> _visualByItem = new(Data.ReferenceEqualityComparer.Instance);
+
+    /// <summary>Expands or collapses a group whose toggle was clicked; the host refreshes the rows.</summary>
+    public Action<Group>? GroupToggleRequested { get; set; }
+
+    /// <summary>Selects or deselects a group whose header body was clicked.</summary>
+    public Action<Group>? GroupSelectionRequested { get; set; }
+
+    /// <summary>Computes a group's three-state selection coverage for its marker.</summary>
+    public Func<Group, SelectionCoverage>? GroupCoverage { get; set; }
 
     public ViewRowProvider(DataGridCollectionView view) => _view = view;
 
-    public int Count => _view.Count;
+    /// <summary>
+    /// Installs the flattened walk to serve (a footerless list of the view's
+    /// <see cref="DataGridCollectionView.GetVisibleRows"/>); <see langword="null"/> reverts to
+    /// the ungrouped identity mapping.
+    /// </summary>
+    public void SetFlatRows(IReadOnlyList<GroupRow>? rows)
+    {
+        _flatRows = rows;
+        _visualByItem = new Dictionary<object, int>(Data.ReferenceEqualityComparer.Instance);
+        if (rows is not null)
+        {
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var item = rows[i].Item;
+                if (item is not null && !_visualByItem.ContainsKey(item))
+                {
+                    _visualByItem.Add(item, i);
+                }
+            }
+        }
+    }
 
-    public object? GetItem(int index) => _view[index];
+    public int Count => _flatRows?.Count ?? _view.Count;
 
-    public void BindRow(RowContainer container, int index)
+    public object? GetItem(int index) => _flatRows is null ? _view[index] : _flatRows[index].Item;
+
+    public RowKind GetRowKind(int index) => _flatRows is null ? RowKind.Item : _flatRows[index].Kind;
+
+    public int? GetItemIndex(int index)
+    {
+        if (_flatRows is null)
+        {
+            return index >= 0 && index < _view.Count ? index : null;
+        }
+
+        var item = _flatRows[index].Item;
+        if (item is null)
+        {
+            return null;
+        }
+
+        var viewIndex = _view.IndexOf(item);
+        return viewIndex >= 0 ? viewIndex : null;
+    }
+
+    public int? GetVisualRow(int viewIndex)
+    {
+        if (viewIndex < 0 || viewIndex >= _view.Count)
+        {
+            return null;
+        }
+
+        if (_flatRows is null)
+        {
+            return viewIndex;
+        }
+
+        return _visualByItem.TryGetValue(_view[viewIndex], out var visual) ? visual : null;
+    }
+
+    public void BindItemRow(RowContainer container, int index)
     {
         foreach (var cell in container.Cells)
         {
             cell.UpdateContent(container.Item);
         }
+    }
+
+    public void BindGroupRow(GroupRowContainer container, int index)
+    {
+        var row = _flatRows![index];
+        var group = row.Group!;
+        var property = _view.ItemProperties[group.Description?.PropertyName ?? string.Empty];
+
+        container.Group = group;
+        container.ToggleRequested = GroupToggleRequested;
+        container.SelectionRequested = GroupSelectionRequested;
+        var display = group.Key is null
+            ? AutoFilterDropdown.NullItemText
+            : property?.GetDisplayText(group.Key) ?? group.Key.ToString() ?? string.Empty;
+        container.Bind(
+            group.Level,
+            display,
+            group.ItemCount,
+            group.IsExpanded,
+            GroupCoverage?.Invoke(group) ?? SelectionCoverage.None);
     }
 }

@@ -1,0 +1,19 @@
+READONLYFORREFERENCE/
+
+# Build artifacts
+bin/
+obj/
+artifacts/
+TestResults/
+*.binlog
+
+# IDE
+.vs/
+.idea/
+*.user
+*.suo
+
+# OS
+Thumbs.db
+.DS_Store
+/ROADMAP.md

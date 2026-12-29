@@ -1,0 +1,34 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="KeplerGrid.Demo.MainWindow"
+        Title="KeplerGrid Demo"
+        Width="1000" Height="640">
+
+    <Grid RowDefinitions="Auto,*">
+
+        <TextBlock Grid.Row="0"
+                   Margin="16,12"
+                   FontSize="22"
+                   FontWeight="SemiBold"
+                   Text="KeplerGrid Demo" />
+
+        <Border Grid.Row="1"
+                Margin="16,0,16,16"
+                CornerRadius="8"
+                BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
+                BorderThickness="1">
+            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                <TextBlock FontSize="16"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           Text="M0 · Scaffolding — the grid arrives with M9 (view foundation)." />
+                <TextBlock Margin="0,8,0,0"
+                           Opacity="0.7"
+                           TextAlignment="Center"
+                           Text="Data-layer milestones M1–M8 are headless; see ROADMAP.md." />
+            </StackPanel>
+        </Border>
+
+    </Grid>
+
+</Window>

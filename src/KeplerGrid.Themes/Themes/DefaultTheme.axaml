@@ -1,0 +1,12 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+      KeplerGrid default theme (Fluent-based, light + dark aware).
+
+      Grid control styles land here from M9 (view foundation) onward.
+      Theme-specific resource keys are prefixed "KeplerGrid" to leave
+      room for the multi-theme infrastructure planned for T2-10.
+    -->
+
+</Styles>

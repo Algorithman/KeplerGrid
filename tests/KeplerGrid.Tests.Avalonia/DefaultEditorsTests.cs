@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using Cal = Avalonia.Controls.Calendar;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Data;
@@ -293,6 +294,133 @@ public class DefaultEditorsTests
         EditTestHelpers.Press(grid, window, Key.Return);
         Assert.Equal(new DateTime(2024, 3, 15), item.HiredOn);
         Assert.False(grid.IsEditingRow);
+    }
+
+    [AvaloniaFact]
+    public void After_a_pick_the_focus_is_back_in_the_editor_and_the_next_key_commits()
+    {
+        // The popup teardown can strand the focus outside the grid; the picker puts it back on
+        // its text box when the dropdown closes, so the next key (Enter, Tab) reaches the grid
+        // and commits the pick.
+        var grid = Grid();
+        var window = EditTestHelpers.Host(grid);
+        var item = (AllTypesItem)grid.View[0];
+        var column = Column(grid, "HiredOn");
+        grid.MoveCurrentToIndex(0, column);
+        grid.BeginEdit();
+        EditTestHelpers.RunJobs();
+        var picker = Assert.IsAssignableFrom<CalendarDatePicker>(Editor(grid, 0, "HiredOn"));
+
+        picker.SetCurrentValue(CalendarDatePicker.IsDropDownOpenProperty, true);
+        EditTestHelpers.RunJobs();
+        var calendar = window.GetVisualDescendants().OfType<Cal>().Single();
+        calendar.SetCurrentValue(Cal.SelectedDateProperty, new DateTime(2024, 3, 15));
+        picker.SetCurrentValue(CalendarDatePicker.IsDropDownOpenProperty, false);   // what a day click's close does
+        EditTestHelpers.RunJobs();
+
+        Assert.True(grid.IsKeyboardFocusWithin);   // the grid can hear the next key
+        Assert.Equal(new DateTime(2024, 3, 15), item.HiredOn);   // the pick is a complete value: already on the item
+
+        EditTestHelpers.Press(grid, window, Key.Return);
+        Assert.Equal(new DateTime(2024, 3, 15), item.HiredOn);   // the row commit changes nothing further
+        Assert.False(grid.IsEditingRow);
+    }
+
+    [AvaloniaFact]
+    public void The_popup_is_not_light_dismissed_while_a_grid_edit_hosts_it()
+    {
+        // Every control inside the calendar popup takes focus on press, and a light-dismissed
+        // popup closes on that focus change — before the mouse-up can even select a day. The
+        // grid's editor turns the dismissal off; closing is the picker's and the grid's business.
+        var grid = Grid();
+        EditTestHelpers.Host(grid);
+        grid.MoveCurrentToIndex(0, Column(grid, "HiredOn"));
+        grid.BeginEdit();
+        EditTestHelpers.RunJobs();
+        var picker = Assert.IsAssignableFrom<CalendarDatePicker>(Editor(grid, 0, "HiredOn"));
+        picker.ApplyTemplate();
+
+        var popups = picker.GetVisualDescendants().OfType<Popup>().ToList();
+
+        Assert.NotEmpty(popups);
+        Assert.All(popups, popup => Assert.False(popup.IsLightDismissEnabled));
+    }
+
+    [AvaloniaFact]
+    public void A_press_inside_the_open_calendar_does_not_end_the_edit()
+    {
+        // Pointer presses route through the popup's logical parents, so the grid's press
+        // preview sees them. It must not treat a press on the calendar — a day button, a month
+        // arrow — as a commit gesture, or the editor closes before the pick lands.
+        var grid = Grid();
+        var window = EditTestHelpers.Host(grid);
+        var item = (AllTypesItem)grid.View[0];
+        var column = Column(grid, "HiredOn");
+        grid.MoveCurrentToIndex(0, column);
+        grid.BeginEdit();
+        EditTestHelpers.RunJobs();
+        var picker = Assert.IsAssignableFrom<CalendarDatePicker>(Editor(grid, 0, "HiredOn"));
+
+        picker.SetCurrentValue(CalendarDatePicker.IsDropDownOpenProperty, true);
+        EditTestHelpers.RunJobs();
+        var calendar = window.GetVisualDescendants().OfType<Cal>().Single();
+
+        calendar.RaiseEvent(new PointerPressedEventArgs(
+            calendar,
+            new Pointer(1, PointerType.Mouse, true),
+            window,
+            new Point(10, 10),
+            1UL,
+            new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
+            KeyModifiers.None));
+
+        Assert.True(grid.IsEditingCell);   // the press did not end the edit
+        EditTestHelpers.Press(grid, window, Key.Return);
+        Assert.False(grid.IsEditingRow);
+    }
+
+    [AvaloniaFact]
+    public void A_mouse_pick_writes_the_record_immediately()
+    {
+        // A picked date is a complete value — it lands on the item the moment it is picked,
+        // without waiting for the row to end (typing stays trigger-driven).
+        var grid = Grid();
+        var window = EditTestHelpers.Host(grid);
+        var item = (AllTypesItem)grid.View[0];
+        var column = Column(grid, "HiredOn");
+        Assert.Equal(new DateTime(2024, 3, 1), item.HiredOn);
+        grid.MoveCurrentToIndex(0, column);
+        grid.BeginEdit();
+        EditTestHelpers.RunJobs();
+        var picker = Assert.IsAssignableFrom<CalendarDatePicker>(Editor(grid, 0, "HiredOn"));
+
+        picker.SetCurrentValue(CalendarDatePicker.IsDropDownOpenProperty, true);
+        EditTestHelpers.RunJobs();
+        var calendar = window.GetVisualDescendants().OfType<Cal>().Single();
+        calendar.SetCurrentValue(Cal.SelectedDateProperty, new DateTime(2024, 3, 15));
+        EditTestHelpers.RunJobs();
+
+        Assert.Equal(new DateTime(2024, 3, 15), item.HiredOn);
+        Assert.True(grid.IsEditingCell);   // the edit stays open for more entry
+    }
+
+    [AvaloniaFact]
+    public void A_combo_selection_writes_the_record_immediately()
+    {
+        var grid = Grid();
+        var window = EditTestHelpers.Host(grid);
+        var item = (AllTypesItem)grid.View[0];
+        var column = Column(grid, "Status");
+        Assert.Equal(Status.Draft, item.Status);
+        grid.MoveCurrentToIndex(0, column);
+        grid.BeginEdit();
+        var combo = Assert.IsType<ComboBox>(Editor(grid, 0, "Status"));
+
+        combo.SetCurrentValue(SelectingItemsControl.SelectedItemProperty, Status.Done);
+        EditTestHelpers.RunJobs();
+
+        Assert.Equal(Status.Done, item.Status);   // without any commit gesture
+        Assert.True(grid.IsEditingCell);          // the edit stays open for more entry
     }
 
     [AvaloniaFact]

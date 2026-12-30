@@ -1106,7 +1106,11 @@ public partial class KeplerGrid
 
             state.Staged[property] = cell.EditValue;
             state.UserTouched.Add(property);
-            if (UpdateSourceTrigger == EditUpdateSourceTrigger.CellContentChanged)
+            // CellContentChanged pushes every change; a dropdown editor's selection is a
+            // complete value and pushes regardless of the grid's trigger (typing editors stay
+            // trigger-driven — their buffer changes per keystroke).
+            var editor = state.EditingCell is { } active ? ResolveCellEditor(active.Column, state.Item) : null;
+            if (UpdateSourceTrigger == EditUpdateSourceTrigger.CellContentChanged || editor?.PushesImmediately == true)
             {
                 PushStaged(state, property);
             }

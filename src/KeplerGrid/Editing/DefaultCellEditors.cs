@@ -10,6 +10,7 @@ using Avalonia.Data;
 using Avalonia.Data.Core;
 using Avalonia.Input;
 using Avalonia.Reactive;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using KeplerGrid.Data;
 
@@ -129,6 +130,9 @@ public static class DefaultCellEditors
     {
         // The picker parses its text box on Enter; the grid commits after that, not before.
         ProcessesEnterKey = true,
+
+        // A picked date is a complete value: it lands on the item at once.
+        PushesImmediately = true,
         EditTemplate = new FuncDataTemplate<object>((_, _) =>
         {
             var picker = new CalendarDatePicker { Classes = { "kg-editor" } };
@@ -140,6 +144,18 @@ public static class DefaultCellEditors
             // (Avalonia 12.2.2). With the text kept current, that re-parse changes nothing.
             picker.GetObservable(CalendarDatePicker.SelectedDateProperty).Subscribe(new AnonymousObserver<DateTime?>(value => SyncPickerText(picker, value)));
 
+            // A mouse pick can leave the focus lost with the popup teardown — the next key (the
+            // Enter that commits, a Tab) then routes nowhere and the pick never reaches the item.
+            // Put it back on the picker's text box when the dropdown closes; when the edit has
+            // already ended, the detached picker's focus call is a harmless no-op.
+            picker.GetObservable(CalendarDatePicker.IsDropDownOpenProperty).Subscribe(new AnonymousObserver<bool>(open =>
+            {
+                if (!open)
+                {
+                    picker.GetVisualDescendants().OfType<TextBox>().FirstOrDefault()?.Focus();
+                }
+            }));
+
             // The picker has no keyboard shortcut of its own: the activation gestures open it.
             picker.AddHandler(InputElement.KeyDownEvent, (_, e) =>
             {
@@ -149,6 +165,24 @@ public static class DefaultCellEditors
                     e.Handled = true;
                 }
             });
+
+            // The themed popup is light-dismiss, and every control inside it takes focus on
+            // press (a day button, a month arrow) — a focus change across the popup's top level
+            // closes the light-dismissed popup before the mouse-up can select anything. While a
+            // grid edit hosts the picker, dismissal is not the popup's business: a click
+            // elsewhere commits the row and takes editor and popup with it, and the picker's
+            // own day click, Enter and Escape close it. The template player writes the flag
+            // after the TemplateApplied event, so the set posts onto the dispatcher.
+            picker.TemplateApplied += (_, _) =>
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    foreach (var popup in picker.GetVisualDescendants().OfType<Popup>())
+                    {
+                        popup.SetCurrentValue(Popup.IsLightDismissEnabledProperty, false);
+                    }
+                });
+            };
             return picker;
         }),
         ActivationGestures =
@@ -161,6 +195,9 @@ public static class DefaultCellEditors
 
     private static CellEditor EnumCombo(Type enumType) => new()
     {
+        // A chosen entry is a complete value: it lands on the item at once.
+        PushesImmediately = true,
+
         EditTemplate = new FuncDataTemplate<object>((_, _) =>
         {
             var combo = new ComboBox { Classes = { "kg-editor" }, ItemsSource = Enum.GetValues(enumType) };
@@ -177,6 +214,9 @@ public static class DefaultCellEditors
 
     private static CellEditor ForeignKeyEditor(ForeignKeyConfiguration foreignKey) => new()
     {
+        // A chosen entry is a complete value: it lands on the item at once.
+        PushesImmediately = true,
+
         EditTemplate = new FuncDataTemplate<object>((_, _) =>
         {
             var combo = new ComboBox { Classes = { "kg-editor" }, ItemsSource = foreignKey.ItemsSource };

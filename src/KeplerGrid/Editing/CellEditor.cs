@@ -33,4 +33,12 @@ public sealed class CellEditor
     /// and commits.
     /// </summary>
     public bool ProcessesEnterKey { get; set; }
+
+    /// <summary>
+    /// Whether every buffer change is a complete value that pushes into the item at once,
+    /// regardless of the grid's <c>UpdateSourceTrigger</c> — for dropdown gestures: a date
+    /// picked from the calendar, a combo entry chosen. Typing editors leave this off; their
+    /// buffer changes per keystroke, and the trigger timing applies.
+    /// </summary>
+    public bool PushesImmediately { get; set; }
 }

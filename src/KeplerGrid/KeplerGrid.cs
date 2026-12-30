@@ -1284,11 +1284,18 @@ public partial class KeplerGrid : TemplatedControl
     /// Sees every press before its target (tunnel): a press outside the active editor ends the
     /// edit — a refused commit swallows the press, Excel-style — and a press on a displayed but
     /// inactive editor applies the click itself, since that editor handles the press and the
-    /// release path never runs. Presses inside popups (combo dropdowns, calendars) are separate
-    /// visual roots and never pass through here.
+    /// release path never runs. Presses inside the editing editor's popup (a calendar, a combo
+    /// dropdown) are the popup's business: routed events cross the popup's logical parents, so
+    /// this preview does see them — and must not end the row edit on them, or selecting a day
+    /// would close the editor mid-pick.
     /// </summary>
     private void OnPointerPressedPreview(object? sender, PointerPressedEventArgs e)
     {
+        if (e.Source is Visual pressed && !pressed.GetVisualAncestors().OfType<KeplerGrid>().Any())
+        {
+            return;   // a press outside the grid's own tree: the editing editor's popup (calendar, dropdown)
+        }
+
         if (_rowsPresenter is null || !e.GetCurrentPoint(_rowsPresenter).Properties.IsLeftButtonPressed)
         {
             return;
@@ -1349,6 +1356,21 @@ public partial class KeplerGrid : TemplatedControl
         if (behavior == NavigationBehavior.RowOnly && key is Key.Left or Key.Right or Key.Tab)
         {
             return false;
+        }
+
+        // On the insertion row, Left/Right only move the marker's column: the row backs no item,
+        // and the walk resolution below would clamp the currency back onto the last data row.
+        if (_currentInsertionRow && key is Key.Left or Key.Right)
+        {
+            var ghostColumn = key == Key.Left
+                ? Math.Max(0, CurrentColumnIndex - 1)
+                : Math.Min(Columns.Count - 1, CurrentColumnIndex + 1);
+            if (ghostColumn != CurrentColumnIndex)
+            {
+                SetInsertionRowCurrent(ghostColumn);
+            }
+
+            return true;
         }
 
         // With no currency yet, the first key places it on the starting position (the

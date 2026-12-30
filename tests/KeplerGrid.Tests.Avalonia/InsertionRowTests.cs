@@ -198,6 +198,28 @@ public class InsertionRowTests
     }
 
     [AvaloniaFact]
+    public void Left_and_Right_move_the_marker_across_the_insertion_row_cells()
+    {
+        var grid = Grid();
+        var window = Host(grid);
+        grid.Focus();
+        grid.MoveCurrentToIndex(1, 1);
+        PressKey(grid, window, Key.Down);   // the marker sits on the ghost at column 1
+
+        PressKey(grid, window, Key.Left);
+
+        Assert.True(Ghost(grid).IsCurrent);   // the marker stays on the insertion row
+        Assert.Equal(0, grid.CurrentColumnIndex);
+        Assert.Same(grid.View[1], grid.CurrentItem);   // the real currency did not move
+
+        PressKey(grid, window, Key.Right);
+        PressKey(grid, window, Key.Right);
+
+        Assert.True(Ghost(grid).IsCurrent);
+        Assert.Equal(1, grid.CurrentColumnIndex);   // clamped at the last column
+    }
+
+    [AvaloniaFact]
     public void Shift_Down_past_the_last_row_stops_before_the_insertion_row()
     {
         var grid = Grid();

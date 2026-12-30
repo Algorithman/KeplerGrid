@@ -37,6 +37,9 @@ public sealed class DistinctValues
             ? EqualityAdapter.For(eq)
             : EqualityComparer<object?>.Default;
         _counts = new Dictionary<object, int>(new SentinelComparer(_equality));
+
+        // A comparer configured after a read re-sorts the list on the next one.
+        property.OrderingChanged += (_, _) => _materialized = null;
     }
 
     private static object Key(object? value) => value ?? NullSentinel;

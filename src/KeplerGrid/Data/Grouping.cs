@@ -130,10 +130,10 @@ public sealed partial class Group
         for (var p = Parent; p is not null; p = p.Parent) p._items = null;
     }
 
-    internal Group GetOrCreateChild(object? key, GroupDescription description)
+    internal Group GetOrCreateChild(object? key, GroupDescription description, IComparer? propertyComparer = null)
     {
         // Children are kept sorted by key; find or insert at the sorted position.
-        var comparer = new KeyComparer(description);
+        var comparer = new KeyComparer(description, propertyComparer);
         var lo = 0;
         var hi = _children.Count;
         while (lo < hi)
@@ -169,8 +169,8 @@ public sealed partial class Group
 
     public override string ToString() => IsRoot ? "(root)" : $"[{Level}] {Key} ({ItemCount})";
 
-    /// <summary>Orders group keys: nulls first ascending / last descending, else by comparer.</summary>
-    private sealed class KeyComparer(GroupDescription description) : IComparer<object?>
+    /// <summary>Orders group keys: nulls first ascending / last descending, else by the level's comparer, then the property's, then the default comparison.</summary>
+    private sealed class KeyComparer(GroupDescription description, IComparer? propertyComparer) : IComparer<object?>
     {
         public int Compare(object? x, object? y)
         {
@@ -183,7 +183,7 @@ public sealed partial class Group
                 return descending ? -c : c;
             }
 
-            var comparer = description.Comparer ?? DefaultValueComparer.Instance;
+            var comparer = description.Comparer ?? propertyComparer ?? DefaultValueComparer.Instance;
             var result = comparer.Compare(x, y);
             return descending ? -result : result;
         }

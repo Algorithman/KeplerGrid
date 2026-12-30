@@ -87,7 +87,8 @@ public sealed partial class DataGridCollectionView
         foreach (var description in GroupDescriptions)
         {
             var key = GetGroupKey(description, item);
-            node = node.GetOrCreateChild(key, description);
+            ItemProperties.TryGetValue(description.PropertyName, out var property);
+            node = node.GetOrCreateChild(key, description, property?.SortComparer);
         }
 
         node.AddLeaf(item);

@@ -86,7 +86,9 @@ public class CellContainer : ContentPresenter
         }
         else if (property.ForeignKeyConfiguration is { } fk)
         {
-            Content = fk.GetDisplayValue(value);
+            // A known key shows its display value; an unknown one falls back to the raw key —
+            // the same text the group headers and the distinct-values list show for it.
+            Content = fk.GetDisplayValue(value) ?? value;
         }
         else
         {

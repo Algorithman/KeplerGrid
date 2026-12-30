@@ -187,28 +187,65 @@ public sealed record ItemProperty
     /// <summary>Whether the property can be sorted by clicking its header. Default <see langword="true"/>.</summary>
     public bool AllowSort { get; set; } = true;
 
+    /// <summary>Raised when an ordering knob (<see cref="SortComparer"/>, <see cref="DistinctValuesSortComparer"/>, <see cref="MaxDistinctValues"/>) changes, so cached orderings re-sort.</summary>
+    internal event EventHandler? OrderingChanged;
+
+    private IComparer? _sortComparer;
+
     /// <summary>
     /// The comparer used to order this property's values. When <see langword="null"/>, the
     /// default comparison for the value type is used (ordinal for strings).
     /// </summary>
-    public IComparer? SortComparer { get; set; }
+    public IComparer? SortComparer
+    {
+        get => _sortComparer;
+        set
+        {
+            if (ReferenceEquals(_sortComparer, value)) return;
+            _sortComparer = value;
+            OrderingChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
 
     /// <summary>The directions successive header clicks cycle through. <see langword="null"/> means <see cref="SortDirectionCycle.Default"/>.</summary>
     public SortDirectionCycle? SortDirectionCycle { get; set; }
 
     // ---- Distinct values (behavioral) -------------------------------------------------------
 
+    private int _maxDistinctValues;
+
     /// <summary>Maximum number of distinct values offered for auto-filtering; 0 for unlimited. Default 0.</summary>
-    public int MaxDistinctValues { get; set; }
+    public int MaxDistinctValues
+    {
+        get => _maxDistinctValues;
+        set
+        {
+            if (_maxDistinctValues == value) return;
+            _maxDistinctValues = value;
+            OrderingChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
 
     /// <summary>
     /// Equality used to decide whether two values are the same distinct value. <see langword="null"/>
-    /// uses the default equality. Accepts any <see cref="IEqualityComparer"/> (e.g. <see cref="StringComparer.OrdinalIgnoreCase"/>)).
+    /// uses the default equality. Accepts any <see cref="IEqualityComparer"/> (e.g. <see cref="StringComparer.OrdinalIgnoreCase"/>).
+    /// Configure before items arrive: the distinct-value index is keyed by it.
     /// </summary>
     public IEqualityComparer? DistinctValuesEqualityComparer { get; set; }
 
+    private IComparer? _distinctValuesSortComparer;
+
     /// <summary>Ordering of distinct values in the auto-filter list. <see langword="null"/> falls back to <see cref="SortComparer"/>, then the default comparison.</summary>
-    public IComparer? DistinctValuesSortComparer { get; set; }
+    public IComparer? DistinctValuesSortComparer
+    {
+        get => _distinctValuesSortComparer;
+        set
+        {
+            if (ReferenceEquals(_distinctValuesSortComparer, value)) return;
+            _distinctValuesSortComparer = value;
+            OrderingChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
 
     /// <summary>Which items contribute to the distinct values of this property when filters are active.</summary>
     public DistinctValuesConstraint DistinctValuesConstraint { get; set; } = DistinctValuesConstraint.All;
@@ -293,6 +330,44 @@ public sealed record ItemProperty
 
         if (Converter is not null) return Converter.Convert(value, ConverterCulture)?.ToString();
         return value.ToString();
+    }
+
+    /// <summary>
+    /// The foreign-key display text for <paramref name="value"/>, or <see langword="null"/> when the
+    /// property has no foreign key or the key is unknown. Passed to
+    /// <see cref="FilterCriterion.ToExpression(CultureInfo, Func{object?, string?})"/> so a filter
+    /// editor seeds with the text the cells show (<c>="Engineering"</c>, not <c>=1</c>); the parser
+    /// reads it back through <see cref="ResolveFilterOperand"/>.
+    /// </summary>
+    public string? GetForeignKeyDisplayText(object? value) =>
+        value is not null && ForeignKeyConfiguration is { } fk ? fk.GetDisplayValue(value)?.ToString() : null;
+
+    /// <summary>
+    /// Resolves the operand of an explicit filter operator for this property's foreign key: a key
+    /// the lookup knows wins (<c>=17</c> is the key 17); otherwise a display value resolves to its
+    /// key (<c>=Engineering</c>); otherwise the typed value, so orphan keys still filter.
+    /// <see langword="null"/> when the text is neither (or the property has no foreign key). The
+    /// resolved key takes the property's own type, as a typed operand would.
+    /// </summary>
+    public object? ResolveFilterOperand(string text)
+    {
+        if (ForeignKeyConfiguration is not { } fk) return null;
+
+        var typed = FilterParser.TryConvert(text, DataType, out var value) ? value : null;
+        if (typed is not null && fk.GetItem(typed) is not null) return typed;
+
+        if (!fk.TryGetKey(text, out var key)) return typed;
+
+        // The lookup stores keys in its own type (a long for an int property): hand the criterion
+        // the property's type, so comparisons and query translation see the usual shape.
+        var dataType = Nullable.GetUnderlyingType(DataType) ?? DataType;
+        if (key is not null && key.GetType() != dataType
+            && FilterParser.TryConvert(key.ToString(), dataType, out var normalized))
+        {
+            return normalized;
+        }
+
+        return key;
     }
 
     /// <summary><see langword="true"/> once this property has been added to a collection and can no longer be configured.</summary>

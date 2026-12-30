@@ -41,7 +41,15 @@ public abstract record FilterCriterion
     public abstract bool Matches(object? value, Func<object?, string?> text);
 
     /// <summary>Serializes to the filter-row expression language, round-trippable through <see cref="FilterParser.Parse"/>.</summary>
-    public abstract string ToExpression(CultureInfo? culture = null);
+    public string ToExpression(CultureInfo? culture = null) => ToExpression(culture, null);
+
+    /// <summary>
+    /// Serializes with a display projection for comparison operands: where <paramref name="displayText"/>
+    /// returns non-null for an operand, that text is written (quoted) instead of the raw value — a
+    /// foreign key's display value, so the filter editor shows what the cells show. Round-trips
+    /// through a parser given the matching <see cref="ItemProperty.ResolveFilterOperand"/> resolver.
+    /// </summary>
+    public abstract string ToExpression(CultureInfo? culture, Func<object?, string?>? displayText);
 
     /// <summary>Operator precedence for parenthesizing on output; higher binds tighter.</summary>
     internal virtual int Precedence => 4;
@@ -62,7 +70,7 @@ public sealed record ContainsCriterion(string Pattern) : FilterCriterion
         return (text(value) ?? string.Empty).Contains(Pattern, StringComparison.OrdinalIgnoreCase);
     }
 
-    public override string ToExpression(CultureInfo? culture = null) => $"Contains({Filter.Quote(Pattern)})";
+    public override string ToExpression(CultureInfo? culture, Func<object?, string?>? displayText) => $"Contains({Filter.Quote(Pattern)})";
 }
 
 public sealed record StartsWithCriterion(string Pattern) : FilterCriterion
@@ -70,7 +78,7 @@ public sealed record StartsWithCriterion(string Pattern) : FilterCriterion
     public override bool Matches(object? value, Func<object?, string?> text) =>
         value is not null && (text(value) ?? string.Empty).StartsWith(Pattern, StringComparison.OrdinalIgnoreCase);
 
-    public override string ToExpression(CultureInfo? culture = null) => $"StartsWith({Filter.Quote(Pattern)})";
+    public override string ToExpression(CultureInfo? culture, Func<object?, string?>? displayText) => $"StartsWith({Filter.Quote(Pattern)})";
 }
 
 public sealed record EndsWithCriterion(string Pattern) : FilterCriterion
@@ -78,7 +86,7 @@ public sealed record EndsWithCriterion(string Pattern) : FilterCriterion
     public override bool Matches(object? value, Func<object?, string?> text) =>
         value is not null && (text(value) ?? string.Empty).EndsWith(Pattern, StringComparison.OrdinalIgnoreCase);
 
-    public override string ToExpression(CultureInfo? culture = null) => $"EndsWith({Filter.Quote(Pattern)})";
+    public override string ToExpression(CultureInfo? culture, Func<object?, string?>? displayText) => $"EndsWith({Filter.Quote(Pattern)})";
 }
 
 // ---- Null / empty ------------------------------------------------------------------------
@@ -87,7 +95,7 @@ public sealed record IsNullCriterion : FilterCriterion
 {
     public override bool Matches(object? value, Func<object?, string?> text) => value is null;
 
-    public override string ToExpression(CultureInfo? culture = null) => "NULL";
+    public override string ToExpression(CultureInfo? culture, Func<object?, string?>? displayText) => "NULL";
 }
 
 public sealed record IsEmptyCriterion : FilterCriterion
@@ -95,7 +103,7 @@ public sealed record IsEmptyCriterion : FilterCriterion
     public override bool Matches(object? value, Func<object?, string?> text) =>
         value is not null && value is string { Length: 0 };
 
-    public override string ToExpression(CultureInfo? culture = null) => "EMPTY";
+    public override string ToExpression(CultureInfo? culture, Func<object?, string?>? displayText) => "EMPTY";
 }
 
 // ---- Typed comparisons -------------------------------------------------------------------
@@ -143,8 +151,8 @@ public sealed record ComparisonCriterion(ComparisonKind Kind, object? Value) : F
         };
     }
 
-    public override string ToExpression(CultureInfo? culture = null) =>
-        Kind.Symbol() + Filter.Operand(Value, culture);
+    public override string ToExpression(CultureInfo? culture, Func<object?, string?>? displayText) =>
+        Kind.Symbol() + (Value is not null && displayText?.Invoke(Value) is { } shown ? Filter.Quote(shown) : Filter.Operand(Value, culture));
 
     /// <summary>Compares two non-null values; returns int.MinValue when they are not comparable.</summary>
     internal static int CompareValues(object? a, object? b)
@@ -217,8 +225,8 @@ public sealed record AndCriterion : FilterCriterion
         return true;
     }
 
-    public override string ToExpression(CultureInfo? culture = null) =>
-        string.Join(" AND ", _operands.Select(o => Filter.Parenthesize(o, this, culture)));
+    public override string ToExpression(CultureInfo? culture, Func<object?, string?>? displayText) =>
+        string.Join(" AND ", _operands.Select(o => Filter.Parenthesize(o, this, culture, displayText)));
 
     public bool Equals(AndCriterion? other) =>
         other is not null && Filter.SameSet(_operands, other._operands);
@@ -247,8 +255,8 @@ public sealed record OrCriterion : FilterCriterion
         return false;
     }
 
-    public override string ToExpression(CultureInfo? culture = null) =>
-        string.Join(" OR ", _operands.Select(o => Filter.Parenthesize(o, this, culture)));
+    public override string ToExpression(CultureInfo? culture, Func<object?, string?>? displayText) =>
+        string.Join(" OR ", _operands.Select(o => Filter.Parenthesize(o, this, culture, displayText)));
 
     public bool Equals(OrCriterion? other) =>
         other is not null && Filter.SameSet(_operands, other._operands);
@@ -263,8 +271,8 @@ public sealed record NotCriterion(FilterCriterion Operand) : FilterCriterion
 
     public override bool Matches(object? value, Func<object?, string?> text) => !Operand.Matches(value, text);
 
-    public override string ToExpression(CultureInfo? culture = null) =>
-        Operand.Precedence < Precedence ? $"NOT ({Operand.ToExpression(culture)})" : $"NOT {Operand.ToExpression(culture)}";
+    public override string ToExpression(CultureInfo? culture, Func<object?, string?>? displayText) =>
+        Operand.Precedence < Precedence ? $"NOT ({Operand.ToExpression(culture, displayText)})" : $"NOT {Operand.ToExpression(culture, displayText)}";
 }
 
 /// <summary>Matches nothing.</summary>
@@ -272,7 +280,7 @@ public sealed record MatchNoneCriterion : FilterCriterion
 {
     public override bool Matches(object? value, Func<object?, string?> text) => false;
 
-    public override string ToExpression(CultureInfo? culture = null) => "<none>";
+    public override string ToExpression(CultureInfo? culture, Func<object?, string?>? displayText) => "<none>";
 }
 
 /// <summary>Matches everything (no filter).</summary>
@@ -280,7 +288,7 @@ public sealed record MatchAllCriterion : FilterCriterion
 {
     public override bool Matches(object? value, Func<object?, string?> text) => true;
 
-    public override string ToExpression(CultureInfo? culture = null) => string.Empty;
+    public override string ToExpression(CultureInfo? culture, Func<object?, string?>? displayText) => string.Empty;
 }
 
 /// <summary>
@@ -292,7 +300,7 @@ public sealed record NotDisplayableCriterion(string Description) : FilterCriteri
 {
     public override bool Matches(object? value, Func<object?, string?> text) => false;
 
-    public override string ToExpression(CultureInfo? culture = null) => $"<not displayable: {Description}>";
+    public override string ToExpression(CultureInfo? culture, Func<object?, string?>? displayText) => $"<not displayable: {Description}>";
 }
 
 // ---- Factory --------------------------------------------------------------------------------
@@ -388,8 +396,8 @@ public static class Filter
     }
 
     /// <summary>Parenthesizes <paramref name="child"/> when it binds looser than <paramref name="parent"/>.</summary>
-    internal static string Parenthesize(FilterCriterion child, FilterCriterion parent, CultureInfo? culture) =>
-        child.Precedence < parent.Precedence ? $"({child.ToExpression(culture)})" : child.ToExpression(culture);
+    internal static string Parenthesize(FilterCriterion child, FilterCriterion parent, CultureInfo? culture, Func<object?, string?>? displayText) =>
+        child.Precedence < parent.Precedence ? $"({child.ToExpression(culture, displayText)})" : child.ToExpression(culture, displayText);
 
     public static FilterCriterion FromOperator(FilterOperator op, object? value) => op switch
     {

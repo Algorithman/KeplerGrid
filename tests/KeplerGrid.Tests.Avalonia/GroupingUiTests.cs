@@ -107,6 +107,31 @@ public class GroupingUiTests
     }
 
     [AvaloniaFact]
+    public void Foreign_key_headers_show_display_values_in_display_order()
+    {
+        var people = People();
+        people.Add(new GroupPerson { Name = "Eve", City = "Berlin", Dept = 7 });   // an orphan key
+        var grid = Grid(people, initiallyExpanded: false);
+        grid.GroupDescriptions.Clear();
+        var departments = new[]
+        {
+            new { Id = 1, Title = "Zeta" },
+            new { Id = 2, Title = "Alpha" },
+        };
+        var property = grid.View.ItemProperties["Dept"]!;
+        property.ForeignKeyConfiguration = new ForeignKeyConfiguration { ItemsSource = departments, ValuePath = "Id", DisplayMemberPath = "Title" };
+        property.SortComparer = new ForeignKeyDisplayComparer(property.ForeignKeyConfiguration);   // the headers order as they read
+        grid.GroupDescriptions.Add(new GroupDescription("Dept"));
+        var window = Host(grid);
+
+        // Keys still bucket; the headers show titles, in title order, and the orphan its key —
+        // the same text the cells and the distinct-values list show.
+        Assert.Equal([2, 1, 7], grid.View.RootGroup.Children.Select(g => g.Key));
+        Assert.Equal(["Alpha", "Zeta", "7"], grid.Rows!.RealizedGroupRows.OrderBy(r => r.Bounds.Y).Select(r => r.KeyText));
+        Assert.Equal("Zeta", grid.Columns["Dept"]!.ItemProperty!.GetDisplayText(1));
+    }
+
+    [AvaloniaFact]
     public void The_toggle_expands_and_collapses()
     {
         var grid = Grid(People());

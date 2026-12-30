@@ -359,6 +359,54 @@ public class FilterRowTests
     }
 
     [AvaloniaFact]
+    public void An_explicit_operator_accepts_a_foreign_key_display_value()
+    {
+        var people = People();
+        var grid = Grid(people);
+        grid.View.ItemProperties["Department"]!.ForeignKeyConfiguration = new ForeignKeyConfiguration
+        {
+            ItemsSource = Departments,
+            ValuePath = "Id",
+            DisplayMemberPath = "Title",
+        };
+        var window = Host(grid);
+
+        Cell(grid, "Department").Text = "= Sales";   // what the cells show, after an operator
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(Filter.EqualTo(2), Criterion(grid, "Department"));   // the criterion holds the key
+        Assert.Equal(2, grid.View.Count);
+        Assert.All(grid.Rows!.RealizedRows, row => Assert.Equal(2, ((FilterPerson)row.Item!).Department));
+        Assert.False(Cell(grid, "Department").HasParseError);
+
+        Cell(grid, "Department").Text = "= Nobody";   // neither a key nor a display value
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(Cell(grid, "Department").HasParseError);
+        Assert.Equal(Filter.EqualTo(2), Criterion(grid, "Department"));   // the previous criterion stays
+    }
+
+    [AvaloniaFact]
+    public void A_foreign_key_criterion_seeds_the_editor_with_its_display_value()
+    {
+        var grid = Grid(People());
+        grid.View.ItemProperties["Department"]!.ForeignKeyConfiguration = new ForeignKeyConfiguration
+        {
+            ItemsSource = Departments,
+            ValuePath = "Id",
+            DisplayMemberPath = "Title",
+        };
+        grid.View.SetFilterCriterion("Department", Filter.EqualTo(1));   // programmatic: the key
+        var window = Host(grid);
+
+        Assert.Equal("=\"Engineering\"", Cell(grid, "Department").Text);   // the editor shows the title
+
+        Cell(grid, "Department").Text = "= \"Engineering\"";   // applied again: back to the key
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(Filter.EqualTo(1), Criterion(grid, "Department"));
+    }
+
+    [AvaloniaFact]
     public void A_custom_filter_editor_template_builds_the_editor()
     {
         var people = People();

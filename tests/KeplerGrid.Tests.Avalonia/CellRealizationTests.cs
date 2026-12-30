@@ -217,4 +217,31 @@ public class CellRealizationTests
         var row = grid.Rows!.RealizedRows.Single();
         Assert.Equal("Bob", Cell(row, "ManagerId").Content);
     }
+
+    [AvaloniaFact]
+    public void An_unknown_foreign_key_shows_the_raw_key_as_the_headers_do()
+    {
+        var managers = new ObservableCollection<FkManager>
+        {
+            new() { Id = 1, Name = "Alice" },
+        };
+        var view = new DataGridCollectionView(new ObservableCollection<FkItem>
+        {
+            new() { Id = 1, ManagerId = 42 },   // an orphan key: no manager 42
+        });
+        view.ItemProperties["ManagerId"]!.ForeignKeyConfiguration = new ForeignKeyConfiguration
+        {
+            ItemsSource = managers,
+            ValuePath = "Id",
+            DisplayMemberPath = "Name",
+        };
+
+        var grid = GridWithColumns(new Column { FieldName = "ManagerId" });
+        grid.ItemsSource = view;
+        Host(grid);
+
+        // Not blank: the same text the group headers and the distinct-values list show for it.
+        Assert.Equal(42, Cell(grid.Rows!.RealizedRows.Single(), "ManagerId").Content);
+        Assert.Equal("42", view.ItemProperties["ManagerId"]!.GetDisplayText(42));
+    }
 }

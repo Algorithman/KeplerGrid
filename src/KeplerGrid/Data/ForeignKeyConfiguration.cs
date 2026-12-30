@@ -12,7 +12,9 @@ namespace KeplerGrid.Data;
 /// Attach to <see cref="ItemProperty.ForeignKeyConfiguration"/>. The grid uses it everywhere a
 /// value is shown as text: cells, group headers, the distinct-values checklist, filter editors
 /// and search — all through <see cref="ItemProperty.GetDisplayText"/>. Typed comparisons,
-/// sorting and grouping keep operating on the raw key.
+/// sorting and grouping keep operating on the raw key. The reverse direction,
+/// <see cref="TryGetKey"/>, lets a filter operand typed as a display value resolve to its key
+/// (see <see cref="ItemProperty.ResolveFilterOperand"/>).
 /// </para>
 /// <para>
 /// The index is built once on first use and rebuilt when <see cref="ItemsSource"/> changes or,
@@ -25,6 +27,7 @@ public sealed class ForeignKeyConfiguration
     private string _valuePath = ".";
     private string _displayMemberPath = ".";
     private Dictionary<object, object>? _index;
+    private Dictionary<string, object>? _byDisplay;
     private PropertyAccessor? _valueAccessor;
     private PropertyAccessor? _displayAccessor;
     private Type? _itemType;
@@ -87,11 +90,36 @@ public sealed class ForeignKeyConfiguration
         return _displayAccessor is null ? item : _displayAccessor.GetValue(item);
     }
 
+    /// <summary>
+    /// Resolves a display text back to its key — the inverse of <see cref="GetDisplayValue"/>, so a
+    /// user can type what a cell shows and the grid filters on the key. The match ignores case; when
+    /// several lookup items share a display text, the first in source order wins. Keys as they are
+    /// stored on the lookup items (e.g. a <see cref="long"/> for an <see cref="int"/> property).
+    /// </summary>
+    public bool TryGetKey(string? displayText, out object? key)
+    {
+        key = null;
+        if (string.IsNullOrEmpty(displayText) || ByDisplay.Count == 0) return false;
+
+        return ByDisplay.TryGetValue(displayText, out key);
+    }
+
     private Dictionary<object, object> Index => _index ??= Build();
+
+    private Dictionary<string, object> ByDisplay
+    {
+        get
+        {
+            // The reverse index is built alongside the forward one.
+            _ = Index;
+            return _byDisplay!;
+        }
+    }
 
     private void Invalidate()
     {
         _index = null;
+        _byDisplay = null;
         _valueAccessor = null;
         _displayAccessor = null;
     }
@@ -100,8 +128,13 @@ public sealed class ForeignKeyConfiguration
     {
         BuildCount++;
         var index = new Dictionary<object, object>();
+        var byDisplay = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
 
-        if (_itemsSource is null) return index;
+        if (_itemsSource is null)
+        {
+            _byDisplay = byDisplay;
+            return index;
+        }
 
         foreach (var item in _itemsSource)
         {
@@ -119,8 +152,12 @@ public sealed class ForeignKeyConfiguration
             if (key is null) continue;   // items without a key cannot be looked up
 
             index[NormalizeKey(key)] = item;
+
+            var display = _displayAccessor is null ? item : _displayAccessor.GetValue(item);
+            if (display is not null) byDisplay.TryAdd(display.ToString() ?? string.Empty, key);
         }
 
+        _byDisplay = byDisplay;
         return index;
     }
 

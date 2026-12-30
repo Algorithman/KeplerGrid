@@ -27,6 +27,7 @@ public class AutoFilterDropdown : Panel
     private readonly List<(CheckBox Row, object? Value, System.EventHandler<Avalonia.Interactivity.RoutedEventArgs> Handler)> _entries = new();
     private readonly ItemProperty _property;
     private readonly DataGridCollectionView _view;
+    private IEqualityComparer<object?> _equality = EqualityComparer<object?>.Default;
 
     /// <summary>The checklist rows, one per distinct value in display order.</summary>
     public IReadOnlyList<CheckBox> Rows => _entries.Select(e => e.Row).ToList();
@@ -79,6 +80,10 @@ public class AutoFilterDropdown : Panel
         var checkedValues = _property.AutoFilterValues;
         var template = column?.AutoFilterItemTemplate;
 
+        // Same notion of "the same value" as the view's distinct list: a column with an
+        // ignore-case comparer has one "Berlin" row, and its checkbox must find that entry.
+        _equality = EqualityAdapter.For(_property.DistinctValuesEqualityComparer ?? EqualityComparer<object?>.Default);
+
         foreach (var value in values)
         {
             var display = value is null ? NullItemText : _property.GetDisplayText(value) ?? string.Empty;
@@ -112,15 +117,8 @@ public class AutoFilterDropdown : Panel
         return false;
     }
 
-    private static bool EqualsValue(object? a, object? b)
-    {
-        if (a is null || b is null)
-        {
-            return a is null && b is null;
-        }
-
-        return a.Equals(b);
-    }
+    private bool EqualsValue(object? a, object? b) =>
+        a is null || b is null ? ReferenceEquals(a, b) : _equality.Equals(a, b);
 
     /// <summary>Syncs one row's state into the property's auto-filter values; the view re-filters live.</summary>
     private void SyncValue(object? value, bool isChecked)
@@ -133,7 +131,15 @@ public class AutoFilterDropdown : Panel
         }
         else if (!isChecked && contains)
         {
-            values.Remove(value);
+            // Remove the entry the comparer matched; the list's own Remove would use plain Equals.
+            for (var i = 0; i < values.Count; i++)
+            {
+                if (EqualsValue(values[i], value))
+                {
+                    values.RemoveAt(i);
+                    break;
+                }
+            }
         }
     }
 

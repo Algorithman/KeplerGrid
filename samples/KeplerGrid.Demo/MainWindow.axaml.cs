@@ -8,7 +8,16 @@ namespace KeplerGrid.Demo;
 
 public partial class MainWindow : Window
 {
-    private static readonly string[] Departments = ["Engineering", "Sales", "Support", "Finance", "People"];
+    /// <summary>The departments lookup. Ids deliberately out of alphabetical order: the grid shows and orders titles.</summary>
+    private static readonly Department[] Departments =
+    [
+        new(1, "People"),
+        new(2, "Engineering"),
+        new(3, "Sales"),
+        new(4, "Support"),
+        new(5, "Finance"),
+    ];
+
     private static readonly string[] FirstNames =
         ["Alex", "Brigitte", "Chen", "Dana", "Elias", "Farah", "Gustav", "Hana", "Ivan", "Jule", "Kim", "Lena"];
     private static readonly string[] LastNames =
@@ -19,6 +28,7 @@ public partial class MainWindow : Window
         InitializeComponent();
         BuildColumns();
         Grid.ItemsSource = GenerateEmployees(4_000);
+        ConfigureDepartmentLookup();
 
         Grid.AfterSelectionChanged += (_, _) => UpdateStatus();
         Grid.CurrentChanged += (_, _) => UpdateStatus();
@@ -30,12 +40,29 @@ public partial class MainWindow : Window
     {
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Id), Width = new GridLength(60) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Name), Width = new GridLength(180) });
-        Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Department), Width = new GridLength(120) });
+        Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.DepartmentId), Title = "Department", Width = new GridLength(120) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Age), Width = new GridLength(60) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Salary), Width = new GridLength(90) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.HiredOn), Width = new GridLength(110) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Remote), Width = new GridLength(70) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Email), Width = new GridLength(2, GridUnitType.Star) });
+    }
+
+    /// <summary>
+    /// The department column stores an id and shows the title — in cells, group headers, the
+    /// auto-filter list and the filter row (= Engineering filters on the id). Sorting and grouping
+    /// order by the title through the property's comparer.
+    /// </summary>
+    private void ConfigureDepartmentLookup()
+    {
+        var property = Grid.View.ItemProperties[nameof(SampleEmployee.DepartmentId)]!;
+        property.ForeignKeyConfiguration = new ForeignKeyConfiguration
+        {
+            ItemsSource = Departments,
+            ValuePath = nameof(Department.Id),
+            DisplayMemberPath = nameof(Department.Title),
+        };
+        property.SortComparer = new ForeignKeyDisplayComparer(property.ForeignKeyConfiguration);
     }
 
     private static ObservableCollection<SampleEmployee> GenerateEmployees(int count)
@@ -50,7 +77,7 @@ public partial class MainWindow : Window
             {
                 Id = i + 1,
                 Name = $"{first} {last}",
-                Department = Departments[random.Next(Departments.Length)],
+                DepartmentId = Departments[random.Next(Departments.Length)].Id,
                 Age = 22 + random.Next(39),
                 Salary = 40_000 + random.Next(801) * 100,
                 HiredOn = new DateTime(2011, 1, 1).AddDays(random.Next(365 * 15)),
@@ -115,7 +142,7 @@ public partial class MainWindow : Window
         Grid.GroupDescriptions.Clear();
         if (GroupCheck.IsChecked == true)
         {
-            Grid.GroupDescriptions.Add(new GroupDescription(nameof(SampleEmployee.Department)) { InitiallyExpanded = true });
+            Grid.GroupDescriptions.Add(new GroupDescription(nameof(SampleEmployee.DepartmentId)) { InitiallyExpanded = true });
         }
 
         UpdateStatus();
@@ -129,7 +156,8 @@ public class SampleEmployee
 
     public string Name { get; set; } = "";
 
-    public string Department { get; set; } = "";
+    /// <summary>A foreign key into <see cref="MainWindow"/>'s departments lookup: the grid shows the title.</summary>
+    public int DepartmentId { get; set; }
 
     public int Age { get; set; }
 
@@ -141,3 +169,6 @@ public class SampleEmployee
 
     public string Email { get; set; } = "";
 }
+
+/// <summary>A lookup-table row of the demo's foreign-key showcase.</summary>
+public record Department(int Id, string Title);

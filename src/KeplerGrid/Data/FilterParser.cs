@@ -35,6 +35,13 @@ public sealed class FilterParseException(string message, int position) : FormatE
 /// operators are parsed as <paramref name="dataType"/>; bare values are never type-converted —
 /// they match display text, so <c>42</c> in an integer column matches 142 and 420 as well.
 /// </para>
+/// <para>
+/// An <c>operandResolver</c> (the grid passes <see cref="ItemProperty.ResolveFilterOperand"/>) gets
+/// the first say on a typed operand: a foreign key's display value typed after an operator resolves
+/// to the key it denotes, so <c>=Engineering</c> filters on the key while the cell shows the title.
+/// A <see langword="null"/> result defers to the typed conversion; when neither fits, the error
+/// names both.
+/// </para>
 /// </remarks>
 public static class FilterParser
 {
@@ -42,9 +49,9 @@ public static class FilterParser
 
     /// <summary>Parses an expression for a column of type <paramref name="dataType"/>.</summary>
     /// <exception cref="FilterParseException">The expression is malformed.</exception>
-    public static FilterCriterion Parse(string? expression, Type dataType, FilterOperator defaultOperator = FilterOperator.Contains)
+    public static FilterCriterion Parse(string? expression, Type dataType, FilterOperator defaultOperator = FilterOperator.Contains, Func<string, object?>? operandResolver = null)
     {
-        if (TryParse(expression, dataType, out var criterion, out var error, defaultOperator))
+        if (TryParse(expression, dataType, out var criterion, out var error, defaultOperator, operandResolver))
         {
             return criterion;
         }
@@ -53,7 +60,7 @@ public static class FilterParser
     }
 
     /// <summary>Tries to parse without throwing.</summary>
-    public static bool TryParse(string? expression, Type dataType, out FilterCriterion criterion, out FilterParseException? error, FilterOperator defaultOperator = FilterOperator.Contains)
+    public static bool TryParse(string? expression, Type dataType, out FilterCriterion criterion, out FilterParseException? error, FilterOperator defaultOperator = FilterOperator.Contains, Func<string, object?>? operandResolver = null)
     {
         ArgumentNullException.ThrowIfNull(dataType);
 
@@ -66,7 +73,7 @@ public static class FilterParser
 
         try
         {
-            criterion = new Parser(expression, dataType, defaultOperator).ParseAll();
+            criterion = new Parser(expression, dataType, defaultOperator, operandResolver).ParseAll();
             error = null;
             return true;
         }
@@ -78,18 +85,51 @@ public static class FilterParser
         }
     }
 
+    /// <summary>
+    /// The typed conversion an explicit operator's operand goes through: a string as is, an enum
+    /// by name, dates invariantly, numbers by <see cref="Convert.ChangeType"/>. <see langword="false"/>
+    /// when the text does not fit the type (and for <see langword="null"/>).
+    /// </summary>
+    public static bool TryConvert(string? text, Type dataType, out object? value)
+    {
+        ArgumentNullException.ThrowIfNull(dataType);
+        value = null;
+        if (text is null) return false;
+
+        dataType = Nullable.GetUnderlyingType(dataType) ?? dataType;
+        try
+        {
+            if (dataType == typeof(string)) value = text;
+            else if (dataType == typeof(bool)) value = bool.Parse(text);
+            else if (dataType.IsEnum) value = Enum.Parse(dataType, text, ignoreCase: true);
+            else if (dataType == typeof(Guid)) value = Guid.Parse(text);
+            else if (dataType == typeof(DateTime)) value = DateTime.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces);
+            else if (dataType == typeof(DateTimeOffset)) value = DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces);
+            else if (dataType == typeof(TimeSpan)) value = TimeSpan.Parse(text, CultureInfo.InvariantCulture);
+            else value = Convert.ChangeType(text, dataType, CultureInfo.InvariantCulture);
+
+            return true;
+        }
+        catch (Exception ex) when (ex is FormatException or OverflowException or InvalidCastException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
     private sealed class Parser
     {
         private readonly string _text;
         private readonly Type _dataType;
         private readonly FilterOperator _defaultOperator;
+        private readonly Func<string, object?>? _operandResolver;
         private int _pos;
 
-        public Parser(string text, Type dataType, FilterOperator defaultOperator)
+        public Parser(string text, Type dataType, FilterOperator defaultOperator, Func<string, object?>? operandResolver)
         {
             _text = text;
             _dataType = Nullable.GetUnderlyingType(dataType) ?? dataType;
             _defaultOperator = defaultOperator;
+            _operandResolver = operandResolver;
         }
 
         public FilterCriterion ParseAll()
@@ -388,22 +428,21 @@ public static class FilterParser
 
         private object? ConvertOperand(string text)
         {
-            try
+            // A resolver (foreign keys) gets the first say: a display value becomes its key. A null
+            // result defers to the typed conversion; when neither fits, the error names both.
+            if (_operandResolver?.Invoke(text) is { } resolved)
             {
-                if (_dataType == typeof(string)) return text;
-                if (_dataType == typeof(bool)) return bool.Parse(text);
-                if (_dataType.IsEnum) return Enum.Parse(_dataType, text, ignoreCase: true);
-                if (_dataType == typeof(Guid)) return Guid.Parse(text);
-                if (_dataType == typeof(DateTime)) return DateTime.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces);
-                if (_dataType == typeof(DateTimeOffset)) return DateTimeOffset.Parse(text, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces);
-                if (_dataType == typeof(TimeSpan)) return TimeSpan.Parse(text, CultureInfo.InvariantCulture);
+                return resolved;
+            }
 
-                return Convert.ChangeType(text, _dataType, CultureInfo.InvariantCulture);
-            }
-            catch (Exception ex) when (ex is FormatException or OverflowException or InvalidCastException or ArgumentException)
+            if (!TryConvert(text, _dataType, out var value))
             {
-                throw Fail($"'{text}' is not a valid {_dataType.Name} value.");
+                throw Fail(_operandResolver is not null
+                    ? $"'{text}' is neither a key nor a display value. (Quote a value with spaces.)"
+                    : $"'{text}' is not a valid {_dataType.Name} value.");
             }
+
+            return value;
         }
 
         // ---- Helpers ------------------------------------------------------------------------

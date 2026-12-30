@@ -21,7 +21,7 @@
             <CheckBox x:Name="FilterRowCheck" Content="Filter row" Margin="0,0,16,0" IsCheckedChanged="OnFilterRowChanged" />
             <CheckBox x:Name="GroupCheck" Content="Group by Department" Margin="0,0,16,0" IsCheckedChanged="OnGroupChanged" />
             <TextBlock VerticalAlignment="Center" Opacity="0.7"
-                       Text="Drag a header onto the group-by area to group; chips reorder, drag out to remove, click to sort; click a group header to select its rows. Click a header to sort; the ▼ button filters by values; the filter row parses &gt; 30, a OR b, NOT x, NULL; arrows, Tab, PgUp/PgDn navigate; Space toggles selection." />
+                       Text="Drag a header onto the group-by area to group; chips reorder, drag out to remove, click to sort; click a group header to select its rows. Click a header to sort; the ▼ button filters by values; the filter row parses &gt; 30, a OR b, NOT x, NULL — and a department's title filters on its id (= Engineering); arrows, Tab, PgUp/PgDn navigate; Space toggles selection." />
         </WrapPanel>
 
         <Border Grid.Row="1"

@@ -207,6 +207,30 @@ public class FilterDropdownTests
     }
 
     [AvaloniaFact]
+    public void The_checklist_uses_the_property_distinct_values_comparer()
+    {
+        var people = People();
+        people.Add(new AutoFilterPerson { Name = "Dana", Age = 60, City = "BERLIN", Department = 2 });
+        var grid = Grid(people);
+        var property = grid.View.ItemProperties["City"]!;
+        property.DistinctValuesEqualityComparer = StringComparer.OrdinalIgnoreCase;   // one Berlin, not two
+        property.AutoFilterValues.Add("berlin");   // programmatic, in yet another case
+        var window = Host(grid);
+
+        ClickFilterButton(grid, window, "City");
+        var dropdown = Dropdown(grid);
+
+        Assert.Equal(["Amsterdam", "Berlin", "(empty)"], dropdown.Rows.Select(r => (string?)r.Content));
+
+        var berlin = dropdown.Rows[1];
+        Assert.True(berlin.IsChecked);   // the comparer finds the programmatic "berlin", as the view's filter does
+
+        berlin.IsChecked = false;   // and unchecking removes that entry, not a "Berlin" that is not there
+        Assert.Empty(property.AutoFilterValues);
+        Assert.Equal(4, grid.View.Count);
+    }
+
+    [AvaloniaFact]
     public void Programmatic_values_show_as_checked_and_mark_the_button_active()
     {
         var grid = Grid(People());

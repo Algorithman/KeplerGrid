@@ -294,7 +294,11 @@ public class FilterRowPresenter : ColumnLayoutPanel
     /// <summary>Whether the column offers a filter editor: the shared auto-filterability gate.</summary>
     private bool IsFilterable(Column column) => column.IsAutoFilterable(View);
 
-    /// <summary>The text a freshly realized cell starts with: the row's kept text, else the active criterion's expression.</summary>
+    /// <summary>
+    /// The text a freshly realized cell starts with: the row's kept text, else the active
+    /// criterion's expression — with a foreign key's operands shown as the display value the
+    /// cells show, which the parser resolves back to the key.
+    /// </summary>
     private string SeedText(Column column)
     {
         if (_texts.TryGetValue(column, out var text))
@@ -304,7 +308,7 @@ public class FilterRowPresenter : ColumnLayoutPanel
 
         var property = View?.ItemProperties[column.FieldName ?? string.Empty];
         return property?.FilterCriterion is { } criterion && criterion is not NotDisplayableCriterion
-            ? criterion.ToExpression()
+            ? criterion.ToExpression(null, property.GetForeignKeyDisplayText)
             : string.Empty;
     }
 
@@ -435,7 +439,8 @@ public class FilterRowPresenter : ColumnLayoutPanel
             return;
         }
 
-        if (FilterParser.TryParse(text, property.DataType, out var criterion, out _, property.DefaultFilterOperator))
+        // The property resolves a foreign key's display value typed after an operator to its key.
+        if (FilterParser.TryParse(text, property.DataType, out var criterion, out _, property.DefaultFilterOperator, property.ResolveFilterOperand))
         {
             View.SetFilterCriterion(fieldName, criterion);
             cell.HasParseError = false;

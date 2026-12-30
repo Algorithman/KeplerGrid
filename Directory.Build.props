@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Authors>Chris</Authors>
+    <Version>0.2.0</Version>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <RepositoryUrl>https://github.com/algorithman/KeplerGrid</RepositoryUrl>
     <!-- This repo uses git's sha256 object format, which the SDK's embedded

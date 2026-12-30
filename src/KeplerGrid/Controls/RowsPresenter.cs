@@ -42,12 +42,30 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     private readonly Dictionary<int, GroupRowContainer> _groupContainers = new();
     private readonly Stack<GroupRowContainer> _groupPool = new();
     private readonly CellPools _cellPools = new();
+    private readonly List<int> _realizedIndexes = new();   // reused input to the plan: the keys of both container maps
     private IReadOnlyList<ColumnSlot> _slots = EmptySlots;
     private IReadOnlyList<int> _visibleIndexes = Array.Empty<int>();
     private int _fixedCount;
     private double _fixedWidth;
     private double _columnsWidth;
     private Size _viewport;
+    private object? _pinnedItem;
+
+    /// <summary>
+    /// The item of the row being edited. Its container is never released while the edit lasts —
+    /// scrolled out of the window it stays realized (hidden by the viewport clip) with its editor
+    /// alive — so a scroll never ends an edit. <see langword="null"/> when nothing is pinned.
+    /// </summary>
+    internal object? PinnedItem => _pinnedItem;
+
+    /// <summary>Raised at the end of a realization pass: the grid stamps cell states (read-only, editor display) onto the realized rows.</summary>
+    internal event Action? RowsRealized;
+
+    /// <summary>The pointer entered or left a row; the grid re-evaluates mouse-over editor display conditions.</summary>
+    internal event Action<RowContainer, bool>? RowPointerChanged;
+
+    /// <summary>The pointer entered or left a cell; the grid re-evaluates mouse-over editor display conditions.</summary>
+    internal event Action<CellContainer, bool>? CellPointerChanged;
 
     public RowsPresenter()
     {
@@ -161,6 +179,60 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     /// <summary>Raised with the row/column a pointer gesture landed on, so the grid can move its currency.</summary>
     internal event Action<int, int>? Navigated;
 
+    // ---- The pinned (editing) row -------------------------------------------------------------
+
+    /// <summary>
+    /// Pins the row of <paramref name="item"/> so it survives scrolling and view resets for the
+    /// duration of an edit. Called again with the item's new <paramref name="visualRow"/> after a
+    /// reset moved it: the container is re-keyed and re-stamped so the next plan keeps it.
+    /// </summary>
+    internal void Pin(object item, int? visualRow)
+    {
+        _pinnedItem = item;
+        if (visualRow is { } row && FindPinned() is { } container)
+        {
+            container.ItemIndex = RowProvider?.GetItemIndex(row) ?? -1;
+            if (container.Index != row)
+            {
+                _containers.Remove(container.Index);
+                container.Index = row;
+                _containers[row] = container;
+                InvalidateArrange();   // arrange places rows by Index
+            }
+        }
+
+        RefreshCurrentVisuals();
+    }
+
+    /// <summary>Lets the pinned row go: it is released by the next measure when out of window.</summary>
+    internal void Unpin()
+    {
+        if (_pinnedItem is null)
+        {
+            return;
+        }
+
+        _pinnedItem = null;
+        InvalidateMeasure();
+    }
+
+    private RowContainer? FindPinned() =>
+        _pinnedItem is { } pinned ? _containers.Values.FirstOrDefault(c => ReferenceEquals(c.Item, pinned)) : null;
+
+    private bool IsPinned(RowContainer container) => _pinnedItem is { } pinned && ReferenceEquals(container.Item, pinned);
+
+    /// <summary>The realized cell of the row at <paramref name="visualRow"/> for the column at <paramref name="columnIndex"/> (columns-collection index), or <see langword="null"/>.</summary>
+    internal CellContainer? CellAt(int visualRow, int columnIndex)
+    {
+        if (columnIndex < 0 || Columns is null || columnIndex >= Columns.Count || !_containers.TryGetValue(visualRow, out var row))
+        {
+            return null;
+        }
+
+        var column = Columns[columnIndex];
+        return row.Cells.FirstOrDefault(c => ReferenceEquals(c.Column, column));
+    }
+
     /// <summary>The rows the rubber-band auto-scrolls by per tick at the viewport edges.</summary>
     private const double AutoScrollRowsPerTick = 2;
 
@@ -194,6 +266,13 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         // operate in item-index space, so a group row press is not a selection press.
         var itemIndex = RowProvider.GetItemIndex(visual.Row);
         if (RowProvider.GetRowKind(visual.Row) != RowKind.Item || itemIndex is not { } itemRow)
+        {
+            return;
+        }
+
+        // The cell being edited owns its presses (caret, selection, a popup button): no capture
+        // and no selection gesture — even for an editor that does not handle the press itself.
+        if (visual.Column >= 0 && CellAt(visual.Row, visual.Column) is { IsEditing: true })
         {
             return;
         }
@@ -293,6 +372,30 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         }
     }
 
+    /// <summary>
+    /// Applies a press that landed on a displayed but inactive editor: that editor handles the
+    /// press itself, so the normal press/release gesture never runs — the click's selection and
+    /// currency change are applied here instead, as a plain click would have done them.
+    /// </summary>
+    internal void ApplyEditorPress(int visualRow, int columnIndex)
+    {
+        if (Selection is null || RowProvider is null || RowProvider.GetRowKind(visualRow) != RowKind.Item)
+        {
+            return;
+        }
+
+        var itemRow = RowProvider.GetItemIndex(visualRow);
+        if (itemRow is not { } row)
+        {
+            return;
+        }
+
+        var anchor = (row, columnIndex);
+        _selectionAnchor = anchor;
+        ApplyClick(anchor);
+        Navigated?.Invoke(visualRow, columnIndex);
+    }
+
     /// <summary>Shift extends from the selection anchor, Ctrl toggles (and moves the anchor); anything else replaces.</summary>
     private void ApplyModifiedClick((int Row, int Column) anchor, (int Row, int Column) target, KeyModifiers modifiers)
     {
@@ -373,7 +476,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     }
 
     /// <summary>The row/column under a presenter-local point; the row must exist, the column only when over a slot. Presses on the row-selector pane report the <see cref="SelectorColumn"/> sentinel.</summary>
-    private (int Row, int Column)? HitTest(Point position)
+    internal (int Row, int Column)? HitTest(Point position)
     {
         if (RowHeight <= 0 || position.Y < 0)
         {
@@ -557,7 +660,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         {
             var isCurrentRow = current is { } c && c.Row == row.Index;
             row.IsCurrent = isCurrentRow;
-            var currentColumn = current is { Row: var r, Column: var col } && col >= 0 && col == r ? col : -1;
+            var currentColumn = current is { Column: var col } && col >= 0 ? col : -1;
             foreach (var cell in row.Cells)
             {
                 cell.IsCurrent = isCurrentRow
@@ -575,7 +678,8 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
         if (change.Property == RowProviderProperty)
         {
-            ReleaseAll();
+            _pinnedItem = null;   // a new view: nothing can be editing against it
+            ReleaseAll(force: true);
             InvalidateRows();
         }
         else if (change.Property == RowHeightProperty)
@@ -612,18 +716,33 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         {
             RefreshCellTemplates();
         }
+        else if (e.Property == Column.CellEditorProperty
+            || e.Property == Column.CellEditorSelectorProperty
+            || e.Property == Column.CellEditorDisplayConditionsProperty
+            || e.Property == Column.ReadOnlyProperty)
+        {
+            EditSurfaceChanged?.Invoke();
+        }
     }
 
-    /// <summary>Applies a changed <see cref="Column.CellTemplate"/> to the already realized cells.</summary>
+    /// <summary>A column's editing surface (editor, selector, display conditions, read-only gate) changed: the grid re-stamps cell states.</summary>
+    internal event Action? EditSurfaceChanged;
+
+    /// <summary>Applies a changed <see cref="Column.CellTemplate"/> to the already realized cells; a cell showing its editor keeps it.</summary>
     private void RefreshCellTemplates()
     {
         foreach (var row in _containers.Values)
         {
             foreach (var cell in row.Cells)
             {
+                if (cell.IsEditing || cell.IsEditorDisplayed)
+                {
+                    continue;
+                }
+
                 if (cell.Column is { } column && !ReferenceEquals(cell.ContentTemplate, column.EffectiveCellTemplate))
                 {
-                    cell.ContentTemplate = column.EffectiveCellTemplate;
+                    cell.ApplyPresentation();
                 }
             }
         }
@@ -636,7 +755,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
         if (provider is null || provider.Count == 0 || !double.IsFinite(rowHeight) || rowHeight <= 0)
         {
-            ReleaseAll();
+            ReleaseAll(force: true);
             _slots = EmptySlots;
             _visibleIndexes = Array.Empty<int>();
             _fixedCount = 0;
@@ -700,13 +819,32 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     private void ExecutePlan(IRowProvider provider, int first, int count, double rowHeight, bool slotsChanged)
     {
         var slots = _slots;
-        var realized = _containers.Count + _groupContainers.Count;
-        var plan = ViewportPlanner.Plan(FirstIndex, realized, first, count, provider.Count);
+
+        // The plan is keyed by the slots actually realized — the window plus the pinned (editing)
+        // row wherever it is — so a pinned row is kept or released, never realized twice.
+        _realizedIndexes.Clear();
+        foreach (var index in _containers.Keys)
+        {
+            _realizedIndexes.Add(index);
+        }
+
+        foreach (var index in _groupContainers.Keys)
+        {
+            _realizedIndexes.Add(index);
+        }
+
+        var plan = ViewportPlanner.Plan(_realizedIndexes, first, count, provider.Count);
 
         foreach (var index in plan.Release)
         {
-            if (_containers.Remove(index, out var container))
+            if (_containers.TryGetValue(index, out var container))
             {
+                if (IsPinned(container))
+                {
+                    continue;   // stays realized with its editor until the edit ends
+                }
+
+                _containers.Remove(index);
                 container.ReleaseCells(_cellPools);
                 Children.Remove(container);
                 ResetRow(container);
@@ -727,6 +865,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
                 if (!_pool.TryPop(out var container))
                 {
                     container = new RowContainer();
+                    HookRowPointer(container);
                 }
 
                 container.Index = index;
@@ -793,12 +932,31 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         // Fresh containers start without state; stamp the selection and currency on whatever is realized.
         RefreshSelectionVisuals();
         RefreshCurrentVisuals();
+        RowsRealized?.Invoke();
     }
 
-    private void ReleaseAll()
+    private void HookRowPointer(RowContainer container)
     {
+        container.PointerEntered += (_, _) => RowPointerChanged?.Invoke(container, true);
+        container.PointerExited += (_, _) => RowPointerChanged?.Invoke(container, false);
+        container.CellPointerChanged += (cell, entered) => CellPointerChanged?.Invoke(cell, entered);
+    }
+
+    /// <summary>
+    /// Releases every container — except, unless <paramref name="force"/>, the pinned (editing)
+    /// row, which stays realized with its editor. The provider change and the empty-view paths
+    /// force: nothing can be editing against a view that is gone.
+    /// </summary>
+    private void ReleaseAll(bool force = false)
+    {
+        var pinned = force ? null : FindPinned();
         foreach (var container in _containers.Values)
         {
+            if (ReferenceEquals(container, pinned))
+            {
+                continue;
+            }
+
             container.ReleaseCells(_cellPools);
             ResetRow(container);
             _pool.Push(container);
@@ -814,6 +972,12 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         _groupContainers.Clear();
         Children.Clear();
         FirstIndex = 0;
+
+        if (pinned is { } keep)
+        {
+            _containers[keep.Index] = keep;
+            Children.Add(keep);
+        }
     }
 
     private static void ResetRow(RowContainer container)

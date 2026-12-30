@@ -21,13 +21,26 @@ public readonly record struct ViewportPlan(
 public static class ViewportPlanner
 {
     /// <summary>
-    /// Plans the transition between two viewport windows. <paramref name="newFirst"/> is clamped
-    /// so the window never starts beyond the data.
+    /// Plans the transition between two contiguous viewport windows. <paramref name="newFirst"/>
+    /// is clamped so the window never starts beyond the data.
     /// </summary>
-    public static ViewportPlan Plan(int oldFirst, int oldCount, int newFirst, int newCount, int totalCount)
+    public static ViewportPlan Plan(int oldFirst, int oldCount, int newFirst, int newCount, int totalCount) =>
+        Plan(Enumerable.Range(oldFirst, oldCount).ToArray(), newFirst, newCount, totalCount);
+
+    /// <summary>
+    /// Plans the transition from an arbitrary set of realized slots — a contiguous window plus any
+    /// slots pinned outside it (a row kept alive while it is being edited). <paramref name="newFirst"/>
+    /// is clamped so the window never starts beyond the data. A pinned slot inside the new window is
+    /// carried over, one outside it is released like any other; it is never realized twice.
+    /// </summary>
+    public static ViewportPlan Plan(IReadOnlyCollection<int> oldIndexes, int newFirst, int newCount, int totalCount)
     {
-        ArgumentOutOfRangeException.ThrowIfNegative(oldFirst);
-        ArgumentOutOfRangeException.ThrowIfNegative(oldCount);
+        ArgumentNullException.ThrowIfNull(oldIndexes);
+        foreach (var index in oldIndexes)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(index);
+        }
+
         ArgumentOutOfRangeException.ThrowIfNegative(newCount);
         ArgumentOutOfRangeException.ThrowIfNegative(totalCount);
 
@@ -37,7 +50,7 @@ public static class ViewportPlanner
         // The window must never exceed the data: a short tail (or no data at all) shrinks it.
         newCount = Math.Min(newCount, Math.Max(0, totalCount - newFirst));
 
-        var old = new HashSet<int>(Enumerable.Range(oldFirst, oldCount));
+        var old = new HashSet<int>(oldIndexes);
         var news = new HashSet<int>(Enumerable.Range(newFirst, newCount));
 
         var keep = new List<int>(news.Where(old.Contains).OrderBy(i => i));

@@ -460,4 +460,44 @@ public class CurrencyNavigationTests
         Assert.True(grid.Rows.RealizedRows.Single(r => r.Index == 1).IsSelected);   // and restored
         Assert.Single(grid.SelectedItems);   // the state was never touched
     }
+
+    [AvaloniaFact]
+    public void The_current_cell_carries_a_visible_frame_while_not_editing()
+    {
+        var grid = Grid(CellRows());
+        Host(grid);
+        grid.Focus();
+
+        grid.MoveCurrentToIndex(1, 2);
+
+        var current = EditTestHelpers.Cell(grid, 1, 2);
+        Assert.True(current.IsCurrent);
+        Assert.Equal(new Thickness(1), current.BorderThickness);   // the frame is painted
+        Assert.NotNull(current.BorderBrush);
+
+        Assert.False(EditTestHelpers.Cell(grid, 1, 0).IsCurrent);   // only the current cell frames
+        Assert.False(EditTestHelpers.Cell(grid, 3, 2).IsCurrent);
+
+        grid.MoveCurrentToIndex(3, 0);   // the frame follows the currency
+        Assert.False(current.IsCurrent);
+        Assert.True(EditTestHelpers.Cell(grid, 3, 0).IsCurrent);
+    }
+
+    [AvaloniaFact]
+    public void Editing_keeps_the_current_frame_on_the_editing_cell()
+    {
+        var grid = Grid(CellRows());
+        Host(grid);
+        grid.Focus();
+
+        grid.MoveCurrentToIndex(1, 2);
+        grid.BeginEdit();
+
+        Assert.True(EditTestHelpers.Cell(grid, 1, 2).IsCurrent);
+        Assert.Equal(new Thickness(1), EditTestHelpers.Cell(grid, 1, 2).BorderThickness);
+
+        grid.CancelEdit();
+        Assert.False(grid.IsEditingCell);
+        Assert.True(EditTestHelpers.Cell(grid, 1, 2).IsCurrent);   // the frame survives the editor swap back
+    }
 }

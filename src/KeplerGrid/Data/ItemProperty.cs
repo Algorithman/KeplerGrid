@@ -153,6 +153,9 @@ public sealed record ItemProperty
     /// <summary>The type of values this property yields. Nullable value types are unwrapped.</summary>
     public Type DataType { get; }
 
+    /// <summary>Whether values may be <see langword="null"/>: the leaf is a <see cref="Nullable{T}"/> of <see cref="DataType"/> (or an unbound property declared as one).</summary>
+    public bool IsNullable => IsBound ? _accessor!.ValueTypeIsNullable : Nullable.GetUnderlyingType(DataType) is not null;
+
     /// <summary>The item type this property was created for; <see langword="null"/> for unbound properties.</summary>
     public Type? ItemType { get; }
 
@@ -378,19 +381,41 @@ public sealed record ItemProperty
     /// <summary><see langword="true"/> when the underlying CLR property cannot be written (no public setter or an indexer in the path). Unbound properties are writable through <see cref="CommittingValue"/>.</summary>
     public bool IsReadOnly => IsReadOnlyOverride ?? (IsBound && _accessor!.IsReadOnly);
 
-    /// <summary><see langword="true"/> when cells for existing items cannot be edited.</summary>
-    public bool IsReadOnlyDuringEdit => IsReadOnly || IsKey;
+    /// <summary>
+    /// <see langword="true"/> when cells for existing items cannot be edited: a read-only or key
+    /// property, or an unbound property with no <see cref="CommittingValue"/> handler attached (a
+    /// calculated column nobody commits to is display-only, not a cell that fails on commit).
+    /// </summary>
+    public bool IsReadOnlyDuringEdit => IsBound ? IsReadOnly || IsKey : !HasCommittingValueHandler;
 
-    /// <summary><see langword="true"/> when cells on the insertion row cannot be edited.</summary>
-    public bool IsReadOnlyDuringInsertion => IsReadOnly && !IsKey && !OverrideReadOnlyForInsertion;
+    /// <summary>
+    /// <see langword="true"/> when cells on the insertion row cannot be edited. Unbound properties
+    /// edit only while a <see cref="CommittingValue"/> handler is attached.
+    /// </summary>
+    public bool IsReadOnlyDuringInsertion => IsBound
+        ? IsReadOnly && !IsKey && !OverrideReadOnlyForInsertion
+        : !HasCommittingValueHandler;
 
     // ---- Events -----------------------------------------------------------------------------
 
     /// <summary>Raised to obtain the value of an unbound property. Set <see cref="QueryValueEventArgs.Value"/>.</summary>
     public event EventHandler<QueryValueEventArgs>? QueryValue;
 
+    private EventHandler<CommittingValueEventArgs>? _committingValue;
+
     /// <summary>Raised to commit a value to an unbound property. Set <see cref="CommittingValueEventArgs.Accept"/> to accept.</summary>
-    public event EventHandler<CommittingValueEventArgs>? CommittingValue;
+    public event EventHandler<CommittingValueEventArgs>? CommittingValue
+    {
+        add => _committingValue += value;
+        remove => _committingValue -= value;
+    }
+
+    /// <summary>
+    /// <see langword="true"/> while a handler is attached to <see cref="CommittingValue"/>. Decides
+    /// whether an unbound property is editable (see <see cref="IsReadOnlyDuringEdit"/>) and whether
+    /// the view snapshots and restores it on cancel.
+    /// </summary>
+    public bool HasCommittingValueHandler => _committingValue is not null;
 
     // ---- Value access -----------------------------------------------------------------------
 
@@ -422,7 +447,7 @@ public sealed record ItemProperty
         if (!IsBound)
         {
             var e = new CommittingValueEventArgs(item, value);
-            CommittingValue?.Invoke(this, e);
+            _committingValue?.Invoke(this, e);
             if (!e.Accept)
             {
                 throw new InvalidOperationException($"Property '{Name}' rejected the value '{value}'.");
@@ -437,6 +462,14 @@ public sealed record ItemProperty
 
     /// <summary><see langword="true"/> when this property can be written in the given context.</summary>
     public bool CanWrite(bool forInsertion) => forInsertion ? !IsReadOnlyDuringInsertion : !IsReadOnlyDuringEdit;
+
+    /// <summary>
+    /// Whether the view should snapshot this property when an edit begins and restore it on
+    /// cancel: every writable bound property, plus unbound properties that have somewhere to
+    /// restore to (a <see cref="CommittingValue"/> handler). A calculated column without a handler
+    /// is never queried on snapshot — reading it may be expensive — and never restored.
+    /// </summary>
+    internal bool IsRestorableOnCancel => !IsReadOnly && (IsBound || HasCommittingValueHandler);
 
     // ---- Sealing ----------------------------------------------------------------------------
 

@@ -4,6 +4,7 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
 using KeplerGrid;
 
@@ -66,6 +67,10 @@ public class RowContainer : Panel
 
     /// <summary>The grid lines, inherited from the grid; the row paints its bottom line.</summary>
     public static readonly StyledProperty<IBrush?> GridLinesBrushProperty = KeplerGrid.GridLinesBrushProperty.AddOwner<RowContainer>();
+
+    /// <summary>Whether the row is the one being edited. Drives the <c>:editing</c> pseudo-class; the grid drives it.</summary>
+    public static readonly StyledProperty<bool> IsEditingProperty =
+        AvaloniaProperty.Register<RowContainer, bool>(nameof(IsEditing));
 
     private readonly Border _selectorPane = new() { Background = Brushes.Transparent, Width = 0, ClipToBounds = true, Classes = { "kg-row-selector" } };
     private readonly TextBlock _selectorGlyph = new()
@@ -197,6 +202,16 @@ public class RowContainer : Panel
         }
     }
 
+    /// <summary>Whether the row is the one being edited. The grid drives it; a theme styles <c>:editing</c>.</summary>
+    public bool IsEditing
+    {
+        get => GetValue(IsEditingProperty);
+        set => SetValue(IsEditingProperty, value);
+    }
+
+    /// <summary>The pointer entered or left one of the row's cells — the presenter relays it so the grid re-evaluates editor display conditions.</summary>
+    internal event Action<CellContainer, bool>? CellPointerChanged;
+
     /// <summary>The row-selector pane's width; 0 hides it. Managed by the presenter.</summary>
     internal double SelectorWidth
     {
@@ -300,9 +315,10 @@ public class RowContainer : Panel
 
     /// <summary>
     /// Reconciles the row's cells with the visible slot <paramref name="visibleIndexes"/>
-    /// (fixed and scroll regions combined), identified by column. Returns
-    /// <see langword="true"/> when any cell was added or released, i.e. the row needs its
-    /// content refreshed through the provider.
+    /// (fixed and scroll regions combined), identified by column. A cell that is being edited is
+    /// never released — its editor would be torn down mid-edit — but is hidden while its column
+    /// is outside the window. Returns <see langword="true"/> when any cell was added or released,
+    /// i.e. the row needs its content refreshed through the provider.
     /// </summary>
     public bool UpdateCells(
         IReadOnlyList<ColumnSlot> slots,
@@ -324,16 +340,27 @@ public class RowContainer : Panel
         List<Column> released = new();
         foreach (var pair in _cells)
         {
-            if (!visibleColumns.Contains(pair.Key))
+            if (visibleColumns.Contains(pair.Key))
             {
-                released.Add(pair.Key);
+                pair.Value.IsVisible = true;
+                continue;
             }
+
+            if (pair.Value.IsEditing)
+            {
+                // Kept for its editor; off-window it must not paint over the scrolled content.
+                pair.Value.IsVisible = false;
+                continue;
+            }
+
+            released.Add(pair.Key);
         }
 
         foreach (var column in released)
         {
             var cell = _cells[column];
             _cells.Remove(column);
+            DetachCell(cell);
             var region = (Panel)cell.Parent!;
             region.Children.Remove(cell);
             pools.Return(column, cell);
@@ -350,7 +377,7 @@ public class RowContainer : Panel
             {
                 cell = pools.Get(slot.Column);
                 cell.Column = slot.Column;
-                cell.ContentTemplate = slot.Column.EffectiveCellTemplate;
+                AttachCell(cell);
                 _cells[slot.Column] = cell;
                 home.Children.Add(cell);
                 added++;
@@ -362,6 +389,7 @@ public class RowContainer : Panel
                 home.Children.Add(cell);
             }
 
+            cell.IsVisible = true;
             Place(cell, slot, isFixed, fixedWidth, offsetX);
         }
 
@@ -387,11 +415,36 @@ public class RowContainer : Panel
     {
         foreach (var (column, cell) in _cells)
         {
+            DetachCell(cell);
             ((Panel)cell.Parent!).Children.Remove(cell);
             pools.Return(column, cell);
         }
 
         _cells.Clear();
+    }
+
+    // Pointer enter/leave of a cell: routed events bubbling from inside an editor count as the
+    // cell's own, which is what a mouse-over display condition wants.
+    private void AttachCell(CellContainer cell)
+    {
+        cell.PointerEntered += OnCellPointerEntered;
+        cell.PointerExited += OnCellPointerExited;
+    }
+
+    private void DetachCell(CellContainer cell)
+    {
+        cell.PointerEntered -= OnCellPointerEntered;
+        cell.PointerExited -= OnCellPointerExited;
+    }
+
+    private void OnCellPointerEntered(object? sender, PointerEventArgs e)
+    {
+        if (sender is CellContainer cell) CellPointerChanged?.Invoke(cell, true);
+    }
+
+    private void OnCellPointerExited(object? sender, PointerEventArgs e)
+    {
+        if (sender is CellContainer cell) CellPointerChanged?.Invoke(cell, false);
     }
 
     protected override Size MeasureOverride(Size availableSize)
@@ -432,6 +485,10 @@ public class RowContainer : Panel
         else if (change.Property == CurrentBorderBrushProperty || change.Property == GridLinesBrushProperty)
         {
             _lines.InvalidateVisual();
+        }
+        else if (change.Property == IsEditingProperty)
+        {
+            PseudoClasses.Set(":editing", change.GetNewValue<bool>());
         }
     }
 

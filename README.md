@@ -40,7 +40,7 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 
 ## Status
 
-🚧 Early development — the core grid (sorting, grouping, filter row, selection, virtualization) is being built first.
+🚧 Early development. Tier 1 is done — table view with recycling, fixed columns, multi-column sort, filter row, auto-filter, grouping, selection and currency, foreign-key display values, theming. Tier 2 is under way: the editing pipeline landed (triggers, type-to-edit, default editors by type, custom editors, templated cells, commit timing, read-only layering, unbound columns); validation, the insertion row, search, stats, settings persistence and the rest follow.
 
 ## Getting started
 
@@ -59,6 +59,27 @@ xmlns:k="clr-namespace:KeplerGrid;assembly=KeplerGrid"
         <k:FilterRow />
     </k:KeplerGrid.FixedHeaders>
 </k:KeplerGrid>
+```
+
+Cells edit by their type when the grid is not read-only (F2 or typing on the current cell, Enter commits, Escape restores). A column's editor is a template whose data context is the row's item; the control the user edits binds to the cell through `CellEditorBinding`:
+
+```xml
+xmlns:kge="clr-namespace:KeplerGrid.Editing;assembly=KeplerGrid"
+
+<k:Column FieldName="Email" Width="200">
+    <k:Column.CellEditor>
+        <kge:CellEditor>
+            <kge:CellEditor.EditTemplate>
+                <DataTemplate>
+                    <TextBox Classes="kg-editor" Text="{kge:CellEditorBinding}" />
+                </DataTemplate>
+            </kge:CellEditor.EditTemplate>
+            <kge:CellEditor.ActivationGestures>
+                <kge:TextInputActivationGesture />
+            </kge:CellEditor.ActivationGestures>
+        </kge:CellEditor>
+    </k:Column.CellEditor>
+</k:Column>
 ```
 
 ## Why another grid?

@@ -512,6 +512,108 @@ public class EditLifecycleTests
         Assert.False(view.IsAddingNew);
     }
 
+    // ---- Unbound properties in the snapshot ----------------------------------------------------
+
+    [Fact]
+    public void CancelEdit_restores_an_unbound_property_through_its_CommittingValue_handler()
+    {
+        var view = View(out _);
+        var total = ItemProperty.Unbound("Total", typeof(decimal));
+        var current = 10m;
+        decimal? committed = null;
+        total.QueryValue += (_, e) => e.Value = current;
+        total.CommittingValue += (_, e) => { committed = (decimal?)e.Value; e.Accept = true; };
+        view.ItemProperties.Add(total);
+        var item = (EditableItem)view[0];
+        view.EditItem(item);
+
+        current = 99m;   // the value changed after the snapshot
+        view.CancelEdit();
+
+        Assert.Equal(10m, committed);   // the pre-edit value went back through the handler
+    }
+
+    [Fact]
+    public void A_calculated_property_without_a_handler_is_neither_queried_nor_restored()
+    {
+        var view = View(out _);
+        var computed = ItemProperty.Unbound("Label", typeof(string));
+        var queries = 0;
+        computed.QueryValue += (_, e) => { queries++; e.Value = "x"; };
+        view.ItemProperties.Add(computed);
+
+        view.EditItem(view[0]);
+        Assert.Equal(0, queries);   // an expensive calculation is not read for the snapshot
+
+        view.CancelEdit();          // and nothing is written back, so no rejection either
+
+        Assert.Equal(0, queries);
+    }
+
+    [Fact]
+    public void CancelEdit_raises_EditCanceled_even_when_a_restore_throws()
+    {
+        var view = View(out _);
+        var broken = ItemProperty.Unbound("Broken", typeof(string));
+        broken.CommittingValue += (_, _) => throw new InvalidOperationException("boom");
+        view.ItemProperties.Add(broken);
+        var item = (EditableItem)view[0];
+        var canceled = false;
+        view.EditCanceled += (_, _) => canceled = true;
+        view.EditItem(item);
+
+        Assert.Throws<InvalidOperationException>(() => view.CancelEdit());
+
+        Assert.True(canceled);
+        Assert.False(view.IsEditingItem);
+        Assert.Equal(1, item.CancelEditCalls);   // the item's own hook still ran
+    }
+
+    // ---- The edited item leaving the source ----------------------------------------------------
+
+    [Fact]
+    public void Removing_the_edited_item_from_the_source_cancels_the_edit()
+    {
+        var view = View(out var source);
+        var item = (EditableItem)view[0];
+        var canceled = false;
+        view.EditCanceled += (_, e) => canceled = ReferenceEquals(e.Item, item);
+        view.EditItem(item);
+
+        source.Remove(item);
+
+        Assert.False(view.IsEditingItem);
+        Assert.Null(view.CurrentEditItem);
+        Assert.True(canceled);
+        Assert.Equal(1, item.CancelEditCalls);
+    }
+
+    [Fact]
+    public void Replacing_the_edited_item_in_the_source_cancels_the_edit()
+    {
+        var view = View(out var source);
+        var item = (EditableItem)view[0];
+        view.EditItem(item);
+
+        source[0] = new EditableItem { Id = 3, Name = "New" };
+
+        Assert.False(view.IsEditingItem);
+        Assert.Equal(1, item.CancelEditCalls);
+    }
+
+    [Fact]
+    public void Replacing_an_item_with_itself_keeps_the_edit()
+    {
+        var view = View(out var source);
+        var item = (EditableItem)view[0];
+        view.EditItem(item);
+
+        source[0] = item;
+
+        Assert.True(view.IsEditingItem);
+        Assert.Same(item, view.CurrentEditItem);
+    }
+
     // ---- Plain POCO source (manual mode) -----------------------------------------------------------
 
     [Fact]

@@ -188,6 +188,66 @@ public class ItemPropertyTests
     }
 
     [Fact]
+    public void An_unbound_property_is_editable_only_while_a_CommittingValue_handler_is_attached()
+    {
+        var prop = ItemProperty.Unbound("Total", typeof(decimal));
+
+        Assert.False(prop.HasCommittingValueHandler);
+        Assert.False(prop.CanWrite(forInsertion: false));
+        Assert.True(prop.IsReadOnlyDuringEdit);
+        Assert.True(prop.IsReadOnlyDuringInsertion);
+
+        EventHandler<CommittingValueEventArgs> handler = (_, e) => e.Accept = true;
+        prop.CommittingValue += handler;
+
+        Assert.True(prop.HasCommittingValueHandler);
+        Assert.True(prop.CanWrite(forInsertion: false));
+        Assert.True(prop.CanWrite(forInsertion: true));
+        Assert.False(prop.IsReadOnlyDuringEdit);
+
+        prop.CommittingValue -= handler;
+
+        Assert.False(prop.HasCommittingValueHandler);
+        Assert.False(prop.CanWrite(forInsertion: false));
+    }
+
+    [Fact]
+    public void A_with_copy_of_an_unbound_property_starts_without_its_handlers()
+    {
+        var prop = ItemProperty.Unbound("Total", typeof(decimal));
+        prop.CommittingValue += (_, e) => e.Accept = true;
+
+        var copy = prop with { Title = "Sum" };
+
+        Assert.True(prop.HasCommittingValueHandler);
+        Assert.False(copy.HasCommittingValueHandler);
+    }
+
+    [Fact]
+    public void A_calculated_property_without_a_handler_is_still_writeable_through_SetValue_rules()
+    {
+        // IsReadOnly stays false for unbound properties so the CommittingValue path is reachable;
+        // a write with no handler is rejected, not silently ignored.
+        var prop = ItemProperty.Unbound("Total", typeof(decimal));
+
+        Assert.False(prop.IsReadOnly);
+        Assert.Throws<InvalidOperationException>(() => prop.SetValue("an-item", 7m));
+    }
+
+    [Fact]
+    public void Only_writable_bound_and_handled_unbound_properties_are_restorable_on_cancel()
+    {
+        var handled = ItemProperty.Unbound("Total", typeof(decimal));
+        handled.CommittingValue += (_, e) => e.Accept = true;
+
+        Assert.True(ItemProperty.Bound(typeof(Product), "Name").IsRestorableOnCancel);
+        Assert.True(ItemProperty.Bound(typeof(Product), "Id").IsRestorableOnCancel);          // keys restore
+        Assert.False(ItemProperty.Bound(typeof(Product), "Computed").IsRestorableOnCancel);   // getter-only
+        Assert.True(handled.IsRestorableOnCancel);
+        Assert.False(ItemProperty.Unbound("Total", typeof(decimal)).IsRestorableOnCancel);
+    }
+
+    [Fact]
     public void Equals_is_by_name_and_path()
     {
         var a = ItemProperty.Bound(typeof(Product), "Name");

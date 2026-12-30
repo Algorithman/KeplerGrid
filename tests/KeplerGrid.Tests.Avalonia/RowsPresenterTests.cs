@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
 using Avalonia.Headless.XUnit;
 using Avalonia.Input;
 using Avalonia.Threading;
@@ -224,5 +225,213 @@ public class RowsPresenterTests
         var first = presenter.RealizedRows.Single(r => r.Index == 0);
         Assert.Null(presenter.GetControlInDirection(NavigationDirection.Up, first));
         Assert.Null(presenter.GetControlInDirection(NavigationDirection.Right, row));
+    }
+
+    // ---- The pinned (editing) row -------------------------------------------------------------
+
+    [AvaloniaFact]
+    public void A_pinned_row_stays_realized_when_scrolled_out_of_the_window()
+    {
+        var (_, presenter, provider) = Host(20);
+        var pinned = presenter.RealizedRows.Single(r => r.Index == 1);
+        presenter.Pin(provider.Items[1], visualRow: 1);
+
+        presenter.Offset = new Vector(0, 10 * 24);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(10, presenter.FirstIndex);
+        Assert.Equal(new[] { 1, 10, 11, 12, 13, 14 }, RealizedIndexes(presenter));
+        Assert.Contains(presenter.RealizedRows, r => ReferenceEquals(r, pinned));
+        Assert.Same(provider.Items[1], pinned.Item);   // untouched: never reset or rebound
+        Assert.Equal(1, presenter.RealizedRows.Count(r => Equals(r.Item, "Row 2")));   // and never duplicated
+    }
+
+    [AvaloniaFact]
+    public void Scrolling_back_rejoins_the_pinned_row_with_the_window_without_a_hole()
+    {
+        var (_, presenter, provider) = Host(20);
+        presenter.Pin(provider.Items[1], visualRow: 1);
+
+        presenter.Offset = new Vector(0, 6 * 24);   // window [6, 11) with row 1 pinned outside it
+        Dispatcher.UIThread.RunJobs();
+        presenter.Offset = new Vector(0, 0);        // back to [0, 5)
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(Enumerable.Range(0, 5), RealizedIndexes(presenter));
+        Assert.Equal(5, presenter.RealizedCount);
+        Assert.All(presenter.RealizedRows, r => Assert.Equal(provider.GetItem(r.Index), r.Item));
+    }
+
+    [AvaloniaFact]
+    public void InvalidateRows_keeps_the_pinned_row_and_rereleases_the_rest()
+    {
+        var (_, presenter, provider) = Host(20);
+        var pinned = presenter.RealizedRows.Single(r => r.Index == 2);
+        presenter.Pin(provider.Items[2], visualRow: 2);
+
+        presenter.InvalidateRows();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Contains(presenter.RealizedRows, r => ReferenceEquals(r, pinned));
+        Assert.Same(provider.Items[2], pinned.Item);
+        Assert.Equal(Enumerable.Range(0, 5), RealizedIndexes(presenter));
+    }
+
+    [AvaloniaFact]
+    public void Pin_again_after_a_reset_rekeys_the_pinned_row_to_its_new_visual_row()
+    {
+        var (_, presenter, provider) = Host(20);
+        var pinned = presenter.RealizedRows.Single(r => r.Index == 1);
+        presenter.Pin(provider.Items[1], visualRow: 1);
+
+        // The view re-sorted: the item now sits at row 12.
+        presenter.Pin(provider.Items[1], visualRow: 12);
+
+        Assert.Equal(12, pinned.Index);
+        Assert.Equal(12, pinned.ItemIndex);
+        Assert.Same(pinned, presenter.RealizedRows.Single(r => r.Index == 12));
+        Assert.DoesNotContain(presenter.RealizedRows, r => r.Index == 1);
+
+        presenter.InvalidateRows();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Contains(presenter.RealizedRows, r => ReferenceEquals(r, pinned));   // out of window, still kept
+        Assert.Equal(12, pinned.Index);
+    }
+
+    [AvaloniaFact]
+    public void Unpin_releases_the_row_when_it_is_out_of_the_window()
+    {
+        var (_, presenter, provider) = Host(20);
+        presenter.Pin(provider.Items[1], visualRow: 1);
+        presenter.Offset = new Vector(0, 10 * 24);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Contains(presenter.RealizedRows, r => r.Index == 1);
+
+        presenter.Unpin();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Null(presenter.PinnedItem);
+        Assert.Equal(Enumerable.Range(10, 5), RealizedIndexes(presenter));
+    }
+
+    [AvaloniaFact]
+    public void Replacing_the_provider_releases_the_pinned_row()
+    {
+        var (_, presenter, provider) = Host(20);
+        presenter.Pin(provider.Items[1], visualRow: 1);
+
+        presenter.RowProvider = Provider(4);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Null(presenter.PinnedItem);
+        Assert.Equal(4, presenter.RealizedCount);
+    }
+
+    [AvaloniaFact]
+    public void A_pinned_row_inside_the_window_is_kept_not_realized_twice()
+    {
+        var (_, presenter, provider) = Host(20);
+        var pinned = presenter.RealizedRows.Single(r => r.Index == 1);
+        presenter.Pin(provider.Items[1], visualRow: 1);
+
+        presenter.Offset = new Vector(0, 24);   // window [1, 6): the pinned row is its first row
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(1, presenter.FirstIndex);
+        Assert.Equal(Enumerable.Range(1, 5), RealizedIndexes(presenter));
+        Assert.Same(pinned, presenter.RealizedRows.Single(r => r.Index == 1));
+    }
+
+    [AvaloniaFact]
+    public void RowsRealized_fires_after_every_realization_pass()
+    {
+        var (_, presenter, _) = Host(20);
+        var realized = 0;
+        presenter.RowsRealized += () => realized++;
+        Assert.Equal(0, realized);
+
+        presenter.Offset = new Vector(0, 24);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(realized >= 1);   // one per measure pass that planned rows; layout may run more than one
+    }
+
+    // ---- The editing cell ----------------------------------------------------------------------
+
+    private static ColumnCollection WideColumns(int count)
+    {
+        var columns = new ColumnCollection();
+        for (var i = 0; i < count; i++)
+        {
+            columns.Add(new Column { FieldName = $"C{i}", Width = new GridLength(100) });
+        }
+
+        return columns;
+    }
+
+    [AvaloniaFact]
+    public void An_editing_cell_survives_a_horizontal_scroll_out_of_the_window_and_hides()
+    {
+        var provider = Provider(3);
+        var presenter = new RowsPresenter { RowProvider = provider, RowHeight = 24, Columns = WideColumns(8) };
+        var window = new Window { Width = 400, Height = 120, Content = presenter };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        presenter.Offset = new Vector(300, 0);   // columns 3..6 visible
+        Dispatcher.UIThread.RunJobs();
+        var row = presenter.RealizedRows.Single(r => r.Index == 0);
+        var editing = presenter.CellAt(0, 5)!;
+        editing.IsEditing = true;
+        editing.EditorTemplate = new FuncDataTemplate<object>((_, _) => new TextBlock());
+
+        presenter.Offset = new Vector(0, 0);     // columns 0..3 visible: column 5 left the window
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.False(editing.IsVisible);
+        Assert.True(editing.IsEditing);
+        Assert.Contains(editing, row.Cells);
+
+        presenter.Offset = new Vector(300, 0);   // back
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(editing.IsVisible);
+        Assert.Same(editing, presenter.CellAt(0, 5));
+        Assert.True(editing.IsEditing);
+    }
+
+    [AvaloniaFact]
+    public void A_non_editing_cell_that_leaves_the_window_is_recycled_as_before()
+    {
+        var provider = Provider(3);
+        var presenter = new RowsPresenter { RowProvider = provider, RowHeight = 24, Columns = WideColumns(8) };
+        var window = new Window { Width = 400, Height = 120, Content = presenter };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        var row = presenter.RealizedRows.Single(r => r.Index == 0);
+        Assert.Equal(4, row.Cells.Count);
+
+        presenter.Offset = new Vector(300, 0);
+        Dispatcher.UIThread.RunJobs();
+
+        var cells = row.Cells.ToList();
+        Assert.Equal(4, cells.Count);
+        Assert.DoesNotContain(cells, c => c.Column!.FieldName == "C0");
+    }
+
+    [AvaloniaFact]
+    public void CellAt_resolves_the_realized_cell_of_a_row_and_column()
+    {
+        var provider = Provider(3);
+        var presenter = new RowsPresenter { RowProvider = provider, RowHeight = 24, Columns = WideColumns(8) };
+        var window = new Window { Width = 400, Height = 120, Content = presenter };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal("C2", presenter.CellAt(0, 2)?.Column?.FieldName);
+        Assert.Null(presenter.CellAt(0, 7));      // not visible
+        Assert.Null(presenter.CellAt(9, 0));      // no such row
     }
 }

@@ -161,6 +161,23 @@
         <Setter Property="ParseErrorBorderBrush" Value="{DynamicResource KeplerGridClassicParseErrorBrush}" />
     </Style>
 
+    <!-- Editing: the cell being edited frames in the classic text color; the editors inside are flat like the filter row's -->
+    <Style Selector="kgc|CellContainer:editing">
+        <Setter Property="CurrentBorderBrush" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+    </Style>
+    <Style Selector="kgc|CellContainer TextBox.kg-editor">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="CaretBrush" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="kgc|CellContainer ComboBox.kg-editor">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="kgc|CellContainer CheckBox.kg-editor">
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
     <!-- The header strip -->
     <Style Selector="kgc|HeadersPresenter">
         <Setter Property="Background" Value="{DynamicResource KeplerGridClassicHeaderBrush}" />

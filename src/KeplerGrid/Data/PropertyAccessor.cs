@@ -37,6 +37,7 @@ public sealed class PropertyAccessor
         Func<object?, object?> getter,
         Action<object?, object?>? setter,
         Type valueType,
+        bool valueTypeIsNullable,
         bool isReadOnly)
     {
         ItemType = itemType;
@@ -44,6 +45,7 @@ public sealed class PropertyAccessor
         _getter = getter;
         _setter = setter;
         ValueType = valueType;
+        ValueTypeIsNullable = valueTypeIsNullable;
         IsReadOnly = isReadOnly;
     }
 
@@ -55,6 +57,9 @@ public sealed class PropertyAccessor
 
     /// <summary>The type of the leaf value. Nullable value types are unwrapped.</summary>
     public Type ValueType { get; }
+
+    /// <summary>Whether the leaf is a <see cref="Nullable{T}"/> of <see cref="ValueType"/> — so a <see langword="null"/> value is legitimate.</summary>
+    public bool ValueTypeIsNullable { get; }
 
     /// <summary>
     /// <see langword="true"/> when the path cannot be written: a getter-only leaf, an indexer
@@ -129,7 +134,7 @@ public sealed class PropertyAccessor
             }
         }
 
-        return new PropertyAccessor(itemType, path, getter, setter, UnwrapNullable(currentType), setter is null);
+        return new PropertyAccessor(itemType, path, getter, setter, UnwrapNullable(currentType), Nullable.GetUnderlyingType(currentType) is not null, setter is null);
     }
 
     /// <summary>A property access on <paramref name="current"/>, null-propagated.</summary>

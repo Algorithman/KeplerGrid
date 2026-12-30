@@ -225,4 +225,38 @@ public class ThemeTests
         Assert.Equal(3, grid.Rows!.RealizedGroupRows.Count);
         Assert.Equal(4, grid.Rows.RealizedRows.Count);
     }
+
+    // ---- Editing -------------------------------------------------------------------------------
+
+    [AvaloniaFact]
+    public void The_default_theme_sits_editors_flat_in_the_row()
+    {
+        var grid = Grid(People());
+        grid.CellPadding = new Thickness(6, 1);
+        Host(grid, "DefaultTheme");
+        grid.MoveCurrentToIndex(0, 0);
+        grid.BeginEdit();
+        Dispatcher.UIThread.RunJobs();
+
+        var box = Assert.IsType<TextBox>(KeplerGrid.FindEditorControl(grid.Rows!.CellAt(0, 0)!));
+        Assert.Equal(new Thickness(0), box.BorderThickness);           // no chrome of its own: the cell frames it
+        Assert.Equal(new Thickness(6, 1), box.Padding);                  // the viewer's padding, so the text does not shift
+        Assert.Equal(0, box.MinHeight);
+        Assert.True(box.Bounds.Height <= grid.Rows!.RowHeight);
+    }
+
+    [AvaloniaFact]
+    public void The_classic_theme_frames_the_edited_cell_in_its_text_color()
+    {
+        var grid = Grid(People());
+        Host(grid, "ClassicTheme");
+        grid.MoveCurrentToIndex(0, 0);
+        grid.BeginEdit();
+        Dispatcher.UIThread.RunJobs();
+
+        var cell = grid.Rows!.CellAt(0, 0)!;
+        Assert.Equal(Color.FromArgb(0xFF, 0x00, 0x00, 0x00), Assert.IsType<SolidColorBrush>(cell.CurrentBorderBrush).Color);
+        var box = Assert.IsType<TextBox>(KeplerGrid.FindEditorControl(cell));
+        Assert.Equal(12, box.FontSize);
+    }
 }

@@ -32,6 +32,7 @@
                     <SolidColorBrush x:Key="KeplerGridPopupBorderBrush" Color="#FFCCCCCC" />
                     <SolidColorBrush x:Key="KeplerGridParseErrorBrush" Color="#FFCD5C5C" />
                     <SolidColorBrush x:Key="KeplerGridDropMarkBrush" Color="#FF808080" />
+                    <SolidColorBrush x:Key="KeplerGridEditingCellBrush" Color="#FF006CE0" />
                 </ResourceDictionary>
 
                 <ResourceDictionary x:Key="Dark">
@@ -51,6 +52,7 @@
                     <SolidColorBrush x:Key="KeplerGridPopupBorderBrush" Color="#FF666666" />
                     <SolidColorBrush x:Key="KeplerGridParseErrorBrush" Color="#FFE57373" />
                     <SolidColorBrush x:Key="KeplerGridDropMarkBrush" Color="#FFAAAAAA" />
+                    <SolidColorBrush x:Key="KeplerGridEditingCellBrush" Color="#FF60CDFF" />
                 </ResourceDictionary>
 
             </ResourceDictionary.ThemeDictionaries>
@@ -94,6 +96,46 @@
     <!-- Filter row -->
     <Style Selector="kgc|FilterCell">
         <Setter Property="ParseErrorBorderBrush" Value="{DynamicResource KeplerGridParseErrorBrush}" />
+    </Style>
+
+    <!--
+      Editing. The cell being edited frames with the accent; the editors (class "kg-editor" on
+      the controls the default editors build) sit flat in the row: no chrome of their own, text
+      padded like the viewer so it does not shift when the editor appears.
+    -->
+    <Style Selector="kgc|CellContainer:editing">
+        <Setter Property="CurrentBorderBrush" Value="{DynamicResource KeplerGridEditingCellBrush}" />
+    </Style>
+    <Style Selector="TextBox.kg-editor">
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Padding" Value="{Binding $parent[kg:KeplerGrid].CellPadding}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ComboBox.kg-editor">
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Padding" Value="{Binding $parent[kg:KeplerGrid].CellPadding}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="CalendarDatePicker.kg-editor">
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="Padding" Value="{Binding $parent[kg:KeplerGrid].CellPadding}" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="CheckBox.kg-editor">
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="Margin" Value="{Binding $parent[kg:KeplerGrid].CellPadding}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
 
 </Styles>

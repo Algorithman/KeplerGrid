@@ -240,8 +240,12 @@ public sealed partial class DataGridCollectionView
         _editItem = item;
         // Always snapshot (cheap, works for any POCO). IEditableObject is a hook in addition to
         // the snapshot, never a replacement for it — unlike the reference, which picked one or the
-        // other by type test.
-        _editSnapshot = ItemProperties.Select(p => (p, p.GetValue(item))).ToList();
+        // other by type test. Only restorable properties are read: a calculated column nobody
+        // commits to is neither queried here nor written back on cancel.
+        _editSnapshot = ItemProperties
+            .Where(p => p.IsRestorableOnCancel)
+            .Select(p => (p, p.GetValue(item)))
+            .ToList();
 
         (item as IEditableObject)?.BeginEdit();
         return true;
@@ -268,24 +272,41 @@ public sealed partial class DataGridCollectionView
         EditCommitted?.Invoke(this, new EditCommittedEventArgs(item));
     }
 
-    /// <summary>Cancels the edit: restores the snapshot and calls <see cref="IEditableObject.CancelEdit"/> when implemented.</summary>
+    /// <summary>
+    /// Cancels the edit: restores the snapshot and calls <see cref="IEditableObject.CancelEdit"/>
+    /// when implemented. <see cref="EditCanceled"/> is raised even when a restore throws, so the
+    /// grid never keeps an editor open on an edit the view has already ended.
+    /// </summary>
     public void CancelEdit()
     {
         if (_editItem is not { } item) return;
 
+        // Ended first: a handler re-entering the view sees no edit in flight.
         _editItem = null;
+        var snapshot = _editSnapshot;
+        _editSnapshot = null;
 
-        if (_editSnapshot is { } snapshot)
+        try
         {
-            foreach (var (property, value) in snapshot)
+            if (snapshot is not null)
             {
-                if (!property.IsReadOnly) property.SetValue(item, value);
+                foreach (var (property, value) in snapshot)
+                {
+                    if (!property.IsReadOnly) property.SetValue(item, value);
+                }
             }
         }
-
-        _editSnapshot = null;
-        (item as IEditableObject)?.CancelEdit();
-        EditCanceled?.Invoke(this, new EditCommittedEventArgs(item));
+        finally
+        {
+            try
+            {
+                (item as IEditableObject)?.CancelEdit();
+            }
+            finally
+            {
+                EditCanceled?.Invoke(this, new EditCommittedEventArgs(item));
+            }
+        }
     }
 
     // ---- Remove ------------------------------------------------------------------------------------
@@ -350,5 +371,18 @@ public sealed partial class DataGridCollectionView
     {
         if (_editItem is not null) CancelEdit();
         if (_pendingNew is not null) CancelNew();
+    }
+
+    /// <summary>
+    /// Ends the edit when <paramref name="oldItem"/> is the item being edited and is leaving the
+    /// source (removed, or replaced by a different item). Called after the item was untracked, so
+    /// the snapshot restore raises no relays for an item the view no longer holds.
+    /// </summary>
+    private void CancelEditIfLeaving(object? oldItem, object? newItem)
+    {
+        if (oldItem is not null && !ReferenceEquals(oldItem, newItem) && ReferenceEquals(_editItem, oldItem))
+        {
+            CancelEdit();
+        }
     }
 }

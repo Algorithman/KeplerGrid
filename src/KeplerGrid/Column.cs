@@ -8,15 +8,18 @@ using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
 using KeplerGrid.Data;
+using KeplerGrid.Editing;
 
 namespace KeplerGrid;
 
 /// <summary>
 /// One visible column of the grid. Bound to its <see cref="ItemProperty"/> by
 /// <see cref="FieldName"/>; everything about the values (display text, foreign keys, converters,
-/// comparers, read-only-ness) is configured on the data-layer property, while the column owns the
-/// presentation (title, width, visibility, templates) and the interaction gates
-/// (<see cref="AllowSort"/>; group/filter gates join with their features).
+/// comparers) is configured on the data-layer property, while the column owns the presentation
+/// (title, width, visibility, templates), the editing surface (<see cref="CellEditor"/>,
+/// <see cref="CellEditorSelector"/>, <see cref="CellEditorDisplayConditions"/>) and the
+/// interaction gates (<see cref="AllowSort"/>, <see cref="ReadOnly"/>; group/filter gates join
+/// with their features).
 /// </summary>
 public class Column : AvaloniaObject
 {
@@ -40,6 +43,22 @@ public class Column : AvaloniaObject
 
     public static readonly StyledProperty<IDataTemplate?> CellTemplateProperty =
         AvaloniaProperty.Register<Column, IDataTemplate?>(nameof(CellTemplate));
+
+    /// <summary>The column-level read-only gate: cells of this column never edit. The item property's own read-only-ness applies on top.</summary>
+    public static readonly StyledProperty<bool> ReadOnlyProperty =
+        AvaloniaProperty.Register<Column, bool>(nameof(ReadOnly));
+
+    /// <summary>The editor the column's cells edit with: a template plus the inputs that activate it. <see langword="null"/> falls back to the default editor for the property's data type.</summary>
+    public static readonly StyledProperty<CellEditor?> CellEditorProperty =
+        AvaloniaProperty.Register<Column, CellEditor?>(nameof(CellEditor));
+
+    /// <summary>Chooses an editor per cell for this column before <see cref="CellEditor"/> and the default editor.</summary>
+    public static readonly StyledProperty<ICellEditorSelector?> CellEditorSelectorProperty =
+        AvaloniaProperty.Register<Column, ICellEditorSelector?>(nameof(CellEditorSelector));
+
+    /// <summary>When this column's cells show their editor without editing; <see langword="null"/> follows the grid's default.</summary>
+    public static readonly StyledProperty<CellEditorDisplayConditions?> CellEditorDisplayConditionsProperty =
+        AvaloniaProperty.Register<Column, CellEditorDisplayConditions?>(nameof(CellEditorDisplayConditions));
 
     public static readonly StyledProperty<TextAlignment> TextAlignmentProperty =
         AvaloniaProperty.Register<Column, TextAlignment>(nameof(TextAlignment));
@@ -118,6 +137,42 @@ public class Column : AvaloniaObject
     {
         get => GetValue(CellTemplateProperty);
         set => SetValue(CellTemplateProperty, value);
+    }
+
+    /// <summary>
+    /// Whether the column's cells are read-only. One layer of the read-only decision — the grid's
+    /// <c>ReadOnly</c>, the item property's own read-only-ness and the row's read-only path apply
+    /// on top; a column with no editor is read-only regardless.
+    /// </summary>
+    public bool ReadOnly
+    {
+        get => GetValue(ReadOnlyProperty);
+        set => SetValue(ReadOnlyProperty, value);
+    }
+
+    /// <summary>
+    /// The editor the column's cells edit with. A column selector's answer wins over it; without
+    /// either, the grid's selector, then the default editor for the property's data type apply —
+    /// a property with no default editor (and no converter from string) is read-only.
+    /// </summary>
+    public CellEditor? CellEditor
+    {
+        get => GetValue(CellEditorProperty);
+        set => SetValue(CellEditorProperty, value);
+    }
+
+    /// <summary>Asks per cell which editor to use; an answer of <see langword="null"/> falls through to <see cref="CellEditor"/> and the defaults.</summary>
+    public ICellEditorSelector? CellEditorSelector
+    {
+        get => GetValue(CellEditorSelectorProperty);
+        set => SetValue(CellEditorSelectorProperty, value);
+    }
+
+    /// <summary>When this column's cells show their editor without editing; <see langword="null"/> follows the grid's <c>CellEditorDisplayConditions</c>.</summary>
+    public CellEditorDisplayConditions? CellEditorDisplayConditions
+    {
+        get => GetValue(CellEditorDisplayConditionsProperty);
+        set => SetValue(CellEditorDisplayConditionsProperty, value);
     }
 
     /// <summary>The alignment of the default cell text.</summary>

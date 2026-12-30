@@ -326,6 +326,7 @@ public sealed partial class DataGridCollectionView :
                         }
 
                         Untrack(oldItem);
+                        CancelEditIfLeaving(oldItem, null);
                     }
                 }
                 else
@@ -350,6 +351,7 @@ public sealed partial class DataGridCollectionView :
                         _items[e.NewStartingIndex + i] = newItem;
                         Track(newItem);
                         GroupsAdd(newItem);
+                        CancelEditIfLeaving(oldItem, newItem);
                     }
 
                     OnCollectionChanged(e);
@@ -364,8 +366,10 @@ public sealed partial class DataGridCollectionView :
                             var at = e.NewStartingIndex + i;
                             if (at < _allItems.Count)
                             {
-                                Untrack(_allItems[at]);
+                                var oldItem = _allItems[at];
+                                Untrack(oldItem);
                                 _allItems[at] = e.NewItems[i]!;
+                                CancelEditIfLeaving(oldItem, e.NewItems[i]);
                             }
                             else
                             {

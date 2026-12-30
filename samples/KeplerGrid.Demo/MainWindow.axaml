@@ -1,9 +1,25 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:kg="clr-namespace:KeplerGrid;assembly=KeplerGrid"
+        xmlns:kge="clr-namespace:KeplerGrid.Editing;assembly=KeplerGrid"
         x:Class="KeplerGrid.Demo.MainWindow"
         Title="KeplerGrid Demo"
         Width="1100" Height="720">
+
+    <!--
+      A custom cell editor: the template's data context is the row's item, and the control the user
+      edits binds to the cell through CellEditorBinding — two-way against the cell's buffer, so the
+      value reaches the item when the grid's UpdateSourceTrigger says so. The "kg-editor" class
+      lets the themes shape it to fit the row.
+    -->
+    <Window.Resources>
+        <DataTemplate x:Key="EmailEditorTemplate">
+            <Grid ColumnDefinitions="Auto,*">
+                <TextBlock Text="✉" VerticalAlignment="Center" Margin="4,0,0,0" Opacity="0.6" />
+                <TextBox Grid.Column="1" Classes="kg-editor" Text="{kge:CellEditorBinding}" />
+            </Grid>
+        </DataTemplate>
+    </Window.Resources>
 
     <Grid RowDefinitions="Auto,*,Auto" Margin="8">
 
@@ -29,14 +45,16 @@
                 </ComboBox>
                 <CheckBox x:Name="DarkCheck" Content="Dark" VerticalAlignment="Center" IsCheckedChanged="OnDarkChanged" />
             </StackPanel>
+            <CheckBox x:Name="EditingCheck" Content="Allow editing" Margin="0,0,16,0" IsCheckedChanged="OnEditingChanged" />
+            <CheckBox x:Name="EditOnClickCheck" Content="Edit on click" Margin="0,0,16,0" IsCheckedChanged="OnEditOnClickChanged" />
             <TextBlock VerticalAlignment="Center" Opacity="0.7"
-                       Text="Drag a header onto the group-by area to group; chips reorder, drag out to remove, click to sort; click a group header to select its rows. Click a header to sort; the ▼ button filters by values; the filter row parses &gt; 30, a OR b, NOT x, NULL — and a department's title filters on its id (= Engineering); arrows, Tab, PgUp/PgDn navigate; Space toggles selection." />
+                       Text="Drag a header onto the group-by area to group; chips reorder, drag out to remove, click to sort; click a group header to select its rows. Click a header to sort; the ▼ button filters by values; the filter row parses &gt; 30, a OR b, NOT x, NULL — and a department's title filters on its id (= Engineering); arrows, Tab, PgUp/PgDn navigate; Space toggles selection. With editing on: F2 or typing edits the current cell, Enter commits, Escape restores, Tab walks the editable cells, a click on the current cell edits it." />
         </WrapPanel>
 
         <Border Grid.Row="1"
                 BorderBrush="{DynamicResource SystemControlForegroundBaseMediumLowBrush}"
                 BorderThickness="1">
-            <kg:KeplerGrid x:Name="Grid" ShowSortIndex="True" />
+            <kg:KeplerGrid x:Name="Grid" ShowSortIndex="True" ReadOnly="True" />
         </Border>
 
         <TextBlock x:Name="Status" Grid.Row="2" Margin="0,8,0,0" Opacity="0.8" />

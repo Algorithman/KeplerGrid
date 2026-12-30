@@ -109,6 +109,58 @@ public class ViewportPlannerTests
         Assert.Empty(plan.Release);
     }
 
+    // ---- Realized sets with a pinned row (editing) -------------------------------------------
+
+    [Fact]
+    public void A_pinned_row_inside_the_new_window_is_carried_over_not_realized_twice()
+    {
+        // Rows 0..2 plus a pinned row 7 (kept alive while edited); the window moves to 5..9.
+        var plan = ViewportPlanner.Plan(new[] { 0, 1, 2, 7 }, newFirst: 5, newCount: 5, totalCount: 100);
+
+        Assert.Equal([7], plan.Keep);
+        Assert.Equal([5, 6, 8, 9], plan.Realize);   // 7 is kept, so it is not realized again
+        Assert.Equal([0, 1, 2], plan.Release);
+    }
+
+    [Fact]
+    public void A_pinned_row_outside_the_new_window_is_released()
+    {
+        var plan = ViewportPlanner.Plan(new[] { 0, 1, 2, 7 }, newFirst: 10, newCount: 10, totalCount: 100);
+
+        Assert.Empty(plan.Keep);
+        Assert.Equal(Enumerable.Range(10, 10), plan.Realize);
+        Assert.Equal([0, 1, 2, 7], plan.Release);
+    }
+
+    [Fact]
+    public void A_pinned_row_beyond_the_data_is_released_when_the_data_shrinks()
+    {
+        // The item count dropped below the pinned row's position (a filter exit).
+        var plan = ViewportPlanner.Plan(new[] { 0, 1, 7 }, newFirst: 0, newCount: 10, totalCount: 3);
+
+        Assert.Equal([0, 1], plan.Keep);
+        Assert.Equal([2], plan.Realize);
+        Assert.Equal([7], plan.Release);
+    }
+
+    [Fact]
+    public void The_keys_overload_agrees_with_the_contiguous_one_for_a_plain_window()
+    {
+        var contiguous = ViewportPlanner.Plan(oldFirst: 0, oldCount: 10, newFirst: 1, newCount: 10, totalCount: 100);
+        var keyed = ViewportPlanner.Plan(Enumerable.Range(0, 10).ToArray(), newFirst: 1, newCount: 10, totalCount: 100);
+
+        Assert.Equal(contiguous.Keep, keyed.Keep);
+        Assert.Equal(contiguous.Realize, keyed.Realize);
+        Assert.Equal(contiguous.Release, keyed.Release);
+    }
+
+    [Fact]
+    public void The_keys_overload_rejects_negative_indexes()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            ViewportPlanner.Plan(new[] { 0, -1 }, newFirst: 0, newCount: 10, totalCount: 100));
+    }
+
     // ---- ComputeWindow -----------------------------------------------------------------------
 
     [Fact]

@@ -1,10 +1,14 @@
 using System;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
+using System.Linq;
+using System.Runtime.CompilerServices;
 using Avalonia.Controls;
 using Avalonia.Media;
 using KeplerGrid;
 using KeplerGrid.Data;
+using KeplerGrid.Editing;
 
 namespace KeplerGrid.Demo;
 
@@ -31,6 +35,7 @@ public partial class MainWindow : Window
         BuildColumns();
         Grid.ItemsSource = CreateView(GenerateEmployees(4_000));
         ConfigureDepartmentLookup();
+        ConfigureCalculatedColumn();
 
         Grid.AfterSelectionChanged += (_, _) => UpdateStatus();
         Grid.CurrentChanged += (_, _) => UpdateStatus();
@@ -47,32 +52,48 @@ public partial class MainWindow : Window
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Id), Width = new GridLength(60) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Name), Width = new GridLength(180) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.DepartmentId), Title = "Department", Width = new GridLength(120) });
+        Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Title), Width = new GridLength(90) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Age), Width = new GridLength(60) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Salary), Width = new GridLength(90) });
+        Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Bonus), Title = "Bonus", Width = new GridLength(80) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.HiredOn), Width = new GridLength(110) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Remote), Width = new GridLength(70) });
-        Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.IsActive), Title = "Active", Width = new GridLength(70), TextAlignment = TextAlignment.Center });
-        Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Email), Width = new GridLength(2, GridUnitType.Star) });
+        Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.IsActive), Title = "Active", Width = new GridLength(60), TextAlignment = TextAlignment.Center, CellTemplate = new BoolToCheckMarkTemplate() });
+        Grid.Columns.Add(new Column { FieldName = "Annual", Title = "Annual", Width = new GridLength(100) });   // calculated: display-only
+        Grid.Columns.Add(new Column
+        {
+            FieldName = nameof(SampleEmployee.Email),
+            Width = new GridLength(2, GridUnitType.Star),
+            // A custom editor from XAML bound through CellEditorBinding, activated by typing.
+            CellEditor = new CellEditor
+            {
+                EditTemplate = (Avalonia.Controls.Templates.IDataTemplate)this.FindResource("EmailEditorTemplate")!,
+                ActivationGestures = { new TextInputActivationGesture() },
+            },
+        });
     }
 
     /// <summary>
     /// Builds the view the grid binds to, so item properties can be configured before columns
-    /// resolve to them: a property's converter is init-only, so a discovered property is
-    /// re-configured with a <c>with</c> clone and put back in its place.
+    /// resolve to them: the active flag's text projection shows a checkmark in the filter row,
+    /// the auto-filter list and group headers, while its value stays the raw bool the editor edits.
     /// </summary>
     private static DataGridCollectionView CreateView(ObservableCollection<SampleEmployee> employees)
     {
         var view = new DataGridCollectionView(employees);
-        ReplaceProperty(view, nameof(SampleEmployee.IsActive), p => p with { Converter = new BoolToCheckMarkConverter() });
+        view.ItemProperties[nameof(SampleEmployee.IsActive)]!.DisplayTextConverter = value => value is true ? "✓" : string.Empty;
         return view;
     }
 
-    private static void ReplaceProperty(DataGridCollectionView view, string name, Func<ItemProperty, ItemProperty> configure)
+    /// <summary>
+    /// A calculated column: values come from <see cref="ItemProperty.QueryValue"/> and nothing commits
+    /// them, so the grid shows it as read-only (no editor, no way in).
+    /// </summary>
+    private void ConfigureCalculatedColumn()
     {
-        var existing = view.ItemProperties[name] ?? throw new InvalidOperationException($"'{name}' is not a property of the view's items.");
-        var index = view.ItemProperties.IndexOf(existing);
-        view.ItemProperties.Remove(existing);
-        view.ItemProperties.Insert(index, configure(existing));
+        var annual = ItemProperty.Unbound("Annual", typeof(int));
+        annual.QueryValue += (_, e) => e.Value = e.Item is SampleEmployee { Salary: var salary } ? salary * 12 : null;
+        Grid.View.ItemProperties.Add(annual);
     }
 
     /// <summary>
@@ -105,8 +126,10 @@ public partial class MainWindow : Window
                 Id = i + 1,
                 Name = $"{first} {last}",
                 DepartmentId = Departments[random.Next(Departments.Length)].Id,
+                Title = (EmployeeTitle)random.Next(4),
                 Age = 22 + random.Next(39),
                 Salary = 40_000 + random.Next(801) * 100,
+                Bonus = random.Next(3) == 0 ? null : random.Next(11) * 100,
                 HiredOn = new DateTime(2011, 1, 1).AddDays(random.Next(365 * 15)),
                 Remote = random.Next(3) == 0,
                 IsActive = random.Next(4) != 0,
@@ -224,43 +247,98 @@ public partial class MainWindow : Window
 
     private void OnAlternatingChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
         Grid.AlternatingRows = AlternatingCheck.IsChecked == true;
+
+    // ---- Editing -------------------------------------------------------------------------------
+    //
+    // Off, the grid is read-only. On, cells edit by their type: F2 or typing edits the current cell
+    // (the first editable one under row-only navigation), Enter commits, Escape restores, Tab walks
+    // the editable cells of the row, clicking another row commits. A click on the current cell edits
+    // it; "Edit on click" makes any click do so. The currency then carries a column so the click
+    // has a cell to edit.
+
+    private void OnEditingChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        var on = EditingCheck.IsChecked == true;
+        Grid.ReadOnly = !on;
+        Grid.NavigationBehavior = on ? NavigationBehavior.RowOrCell : NavigationBehavior.RowOnly;
+        UpdateStatus();
+    }
+
+    private void OnEditOnClickChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        Grid.EditTriggers = EditOnClickCheck.IsChecked == true
+            ? EditTriggers.BeginEditCommand | EditTriggers.SingleClick | EditTriggers.ActivationGesture
+            : EditTriggers.BeginEditCommand | EditTriggers.ClickOnCurrentCell | EditTriggers.ActivationGesture;
 }
 
-/// <summary>The demo's sample row: a mix of shapes so sorting shows typed comparisons.</summary>
-public class SampleEmployee
+/// <summary>The demo's sample row: a mix of shapes so sorting shows typed comparisons. Notifies, so the grid sees edits.</summary>
+public class SampleEmployee : INotifyPropertyChanged
 {
+    private string _name = "";
+    private int _departmentId;
+    private int _age;
+    private int _salary;
+    private DateTime _hiredOn;
+    private bool _remote;
+    private bool _isActive;
+    private EmployeeTitle _title;
+    private int? _bonus;
+    private string _email = "";
+
     public int Id { get; set; }
 
-    public string Name { get; set; } = "";
+    public string Name { get => _name; set => Set(ref _name, value); }
 
     /// <summary>A foreign key into <see cref="MainWindow"/>'s departments lookup: the grid shows the title.</summary>
-    public int DepartmentId { get; set; }
+    public int DepartmentId { get => _departmentId; set => Set(ref _departmentId, value); }
 
-    public int Age { get; set; }
+    public int Age { get => _age; set => Set(ref _age, value); }
 
-    public int Salary { get; set; }
+    public int Salary { get => _salary; set => Set(ref _salary, value); }
 
-    public DateTime HiredOn { get; set; }
+    public DateTime HiredOn { get => _hiredOn; set => Set(ref _hiredOn, value); }
 
-    public bool Remote { get; set; }
+    public bool Remote { get => _remote; set => Set(ref _remote, value); }
 
-    /// <summary>Shown through a converter: a checkmark for true, nothing for false — never the literals "True"/"False".</summary>
-    public bool IsActive { get; set; }
+    /// <summary>Shown as a checkmark (the cell template and the property's display text), edited as a check box.</summary>
+    public bool IsActive { get => _isActive; set => Set(ref _isActive, value); }
 
-    public string Email { get; set; } = "";
+    /// <summary>An enum: the default editor lists the values in a combo.</summary>
+    public EmployeeTitle Title { get => _title; set => Set(ref _title, value); }
+
+    /// <summary>A nullable: an empty editor clears it.</summary>
+    public int? Bonus { get => _bonus; set => Set(ref _bonus, value); }
+
+    public string Email { get => _email; set => Set(ref _email, value); }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+        {
+            return;
+        }
+
+        field = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
 }
 
 /// <summary>A lookup-table row of the demo's foreign-key showcase.</summary>
 public record Department(int Id, string Title);
 
-/// <summary>
-/// The item property's converter for <see cref="SampleEmployee.IsActive"/>: cells, the
-/// auto-filter list and text filters all see the converted value, so the checkmark is what
-/// everything shows; sorting and typed comparisons keep the raw bool.
-/// </summary>
-public sealed class BoolToCheckMarkConverter : IValueConverter
-{
-    public object? Convert(object? value, CultureInfo culture) => value is true ? "✓" : null;
+public enum EmployeeTitle { Staff, Senior, Lead, Manager }
 
-    public object? ConvertBack(object? value, CultureInfo culture) => value is string { Length: > 0 };
+/// <summary>
+/// The viewer for <see cref="SampleEmployee.IsActive"/>: a checkmark for true, nothing for false.
+/// The editor still gets the raw bool — a viewer template is the way to show a value differently
+/// than it is edited.
+/// </summary>
+public sealed class BoolToCheckMarkTemplate : Avalonia.Controls.Templates.IDataTemplate
+{
+    public Control? Build(object? param) => param is true
+        ? new TextBlock { Text = "✓", HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center }
+        : null;
+
+    public bool Match(object? data) => data is bool;
 }

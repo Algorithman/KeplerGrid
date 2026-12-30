@@ -7,9 +7,12 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using KeplerGrid.Controls;
 using KeplerGrid.Data;
+using KeplerGrid.Editing;
 
 namespace KeplerGrid;
 
@@ -33,7 +36,7 @@ namespace KeplerGrid;
 /// (light/dark) and a classic look, included with a <c>StyleInclude</c>.
 /// </para>
 /// </remarks>
-public class KeplerGrid : TemplatedControl
+public partial class KeplerGrid : TemplatedControl
 {
     public static readonly StyledProperty<IEnumerable?> ItemsSourceProperty =
         AvaloniaProperty.Register<KeplerGrid, IEnumerable?>(nameof(ItemsSource));
@@ -224,6 +227,7 @@ public class KeplerGrid : TemplatedControl
         HookSortNotifications(_view);
         _view.CollectionChanged += OnViewItemsChanged;
         _view.GroupsChanged += OnViewGroupsChanged;
+        HookEditNotifications(_view);
         GotFocus += (_, _) => UpdateSelectionSuppression();
         LostFocus += (_, _) => UpdateSelectionSuppression();
 
@@ -234,6 +238,81 @@ public class KeplerGrid : TemplatedControl
             SelectionChanged?.Invoke(this, e);
         };
         _selection.AfterSelectionChanged += (_, _) => AfterSelectionChanged?.Invoke(this, EventArgs.Empty);
+
+        // A preview of every press, ahead of its target: an edit ends before anything else reacts.
+        AddHandler(PointerPressedEvent, OnPointerPressedPreview, RoutingStrategies.Tunnel);
+
+        // A preview of Enter, Escape and Tab ahead of a focused editor: most editors consume
+        // Enter themselves (a button clicks, a combo opens), but in a cell Enter commits.
+        AddHandler(KeyDownEvent, OnKeyDownPreview, RoutingStrategies.Tunnel);
+
+        // ...and a second pass after the editor for the editors that read Enter first (a date
+        // picker parses its text on Enter): the row commits once the editor has read the input.
+        AddHandler(KeyDownEvent, OnKeyDownAfterEditor, RoutingStrategies.Bubble, handledEventsToo: true);
+    }
+
+    /// <summary>
+    /// Sees Enter, Escape and Tab before a focused editor does (tunnel) while a cell edits, and
+    /// applies the editing keys (<see cref="HandleEditingKey"/>). Steps back while an editor
+    /// popup is open — Enter then picks the highlighted item and Escape closes the popup, which
+    /// is the editor's business — and for an editor that reads Enter and Tab itself first (see
+    /// <see cref="CellEditor.ProcessesEnterKey"/>), which gets them on the way up instead. Arrow
+    /// keys are not claimed here: an editor that uses them (a closed combo changes its
+    /// selection) keeps them, and one that does not lets them bubble.
+    /// </summary>
+    private void OnKeyDownPreview(object? sender, KeyEventArgs e)
+    {
+        if (_inEditOperation || !IsEditingCell || e.Key is not (Key.Return or Key.Escape or Key.Tab))
+        {
+            return;
+        }
+
+        if (EditorProcessesEnterKey && e.Key is Key.Return or Key.Tab)
+        {
+            return;
+        }
+
+        if (HandleEditingKey(e))
+        {
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>
+    /// The second pass, after the editor had the key (handled or not): for an editor that reads
+    /// Enter and Tab itself first, applies the grid's editing keys once the editor has processed
+    /// the input — the date picker parses its text on Enter, then this commits the row.
+    /// </summary>
+    private void OnKeyDownAfterEditor(object? sender, KeyEventArgs e)
+    {
+        if (_inEditOperation || !IsEditingCell || !EditorProcessesEnterKey)
+        {
+            return;
+        }
+
+        if (HandleEditingKey(e))
+        {
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>Whether the active cell's editor shows a popup (an open combo dropdown, an open calendar).</summary>
+    private bool EditorPopupIsOpen()
+    {
+        if (_editState?.EditingCell is not { } active || CellFor(_view.IndexOf(_editState.Item), Columns.IndexOf(active.Column)) is not { } cell)
+        {
+            return false;
+        }
+
+        foreach (var control in cell.GetVisualDescendants())
+        {
+            if (control is ComboBox { IsDropDownOpen: true } or CalendarDatePicker { IsDropDownOpen: true })
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The items the grid displays. A <see cref="DataGridCollectionView"/> is used directly; anything else is wrapped in one.</summary>
@@ -653,11 +732,13 @@ public class KeplerGrid : TemplatedControl
     }
 
     /// <summary>
-    /// The one currency mutation: validates and clamps the target, runs the cancelable
-    /// <see cref="CurrentChanging"/> gate, applies and raises <see cref="CurrentChanged"/>, then
-    /// updates the visuals and the auto-scroll. Selection is not touched — callers that
-    /// synchronize it (the keyboard) do so after the move succeeded. Returns
-    /// <see langword="false"/> when <see cref="CurrentChanging"/> canceled the move.
+    /// The one currency mutation: validates and clamps the target, ends an edit the currency is
+    /// leaving (a refused commit blocks the move), runs the cancelable <see cref="CurrentChanging"/>
+    /// gate, applies and raises <see cref="CurrentChanged"/>, then updates the visuals and the
+    /// auto-scroll and evaluates the currency edit triggers. Selection is not touched — callers
+    /// that synchronize it (the keyboard) do so after the move succeeded. Returns
+    /// <see langword="false"/> when <see cref="CurrentChanging"/> canceled the move or the edit
+    /// being left could not commit.
     /// </summary>
     private bool MoveCurrent(int row, int column, SelectionReason reason)
     {
@@ -683,6 +764,46 @@ public class KeplerGrid : TemplatedControl
         if (row == _currentIndex && column == CurrentColumnIndex)
         {
             return true;
+        }
+
+        var previousRow = _currentIndex;
+
+        if (!_inEditOperation && _editState is { } editing)
+        {
+            var targetItem = row >= 0 && row < _view.Count ? _view[row] : null;
+            if (!ReferenceEquals(targetItem, editing.Item))
+            {
+                // Another row: the edited row commits first. The commit may have refreshed and
+                // re-sorted the view, so the target is resolved again by identity.
+                if (!EndEdit())
+                {
+                    return false;
+                }
+
+                if (targetItem is not null)
+                {
+                    row = _view.IndexOf(targetItem) is >= 0 and var resolved
+                        ? resolved
+                        : Math.Min(previousRow, _view.Count - 1);
+                }
+            }
+            else if (editing.EditingCell is { } active && Columns.IndexOf(active.Column) != column)
+            {
+                // Another cell of the same row: the active cell's edit ends (its value pushes
+                // under CellEndingEdit, else waits for the row).
+                _inEditOperation = true;
+                try
+                {
+                    if (!EndCellEdit(commit: true))
+                    {
+                        return false;
+                    }
+                }
+                finally
+                {
+                    _inEditOperation = false;
+                }
+            }
         }
 
         var newItem = row >= 0 && row < _view.Count ? _view[row] : null;
@@ -716,6 +837,24 @@ public class KeplerGrid : TemplatedControl
         if ((AutoScrollCurrentItem & AutoScrollCurrentItemTriggers.CurrentChanged) != 0)
         {
             BringCurrentIntoView();
+        }
+
+        // The currency triggers: the cell that just became current starts editing at once. The
+        // row trigger edits the row's first editable cell (the currency may carry no column under
+        // row-only navigation, or a read-only one); the cell trigger edits the current cell only.
+        if (!_inEditOperation && (EditTriggers & (Editing.EditTriggers.CellIsCurrent | Editing.EditTriggers.RowIsCurrent)) != 0)
+        {
+            var rowChanged = row != previousRow;
+            var target = column;
+            if ((EditTriggers & Editing.EditTriggers.RowIsCurrent) != 0 && rowChanged && (target < 0 || IsCellReadOnly(row, target)))
+            {
+                target = FirstEditableColumn(row);
+            }
+
+            if (target >= 0 && ((EditTriggers & Editing.EditTriggers.CellIsCurrent) != 0 || ((EditTriggers & Editing.EditTriggers.RowIsCurrent) != 0 && rowChanged)))
+            {
+                BeginEdit(row, target);
+            }
         }
 
         return true;
@@ -775,7 +914,15 @@ public class KeplerGrid : TemplatedControl
             return;
         }
 
-        SetCurrentIndexSilently(_view.IndexOf(_currentItem));
+        var index = _view.IndexOf(_currentItem);
+        SetCurrentIndexSilently(index);
+
+        // The keyboard anchor follows the item too, so Shift+arrow after a sort extends from
+        // the current row rather than from its old slot.
+        if (_navigationAnchor is { } anchor)
+        {
+            _navigationAnchor = index >= 0 ? (index, anchor.Column) : null;
+        }
     }
 
     private void BringCurrentIntoView()
@@ -947,12 +1094,73 @@ public class KeplerGrid : TemplatedControl
         {
             _view.MaxGroupLevels = MaxGroupLevels;
         }
+        else if (change.Property == ReadOnlyProperty
+            || change.Property == CellEditorSelectorProperty
+            || change.Property == CellEditorDisplayConditionsProperty
+            || change.Property == UpdateSourceTriggerProperty)
+        {
+            RefreshCellStates();
+        }
+        else if (change.Property == RowReadOnlyPathProperty)
+        {
+            ValidateRowReadOnlyPath();
+            RefreshCellStates();
+        }
     }
 
-    /// <summary>Ctrl+A selects everything; the navigation keys move the currency (see <see cref="HandleNavigationKey"/>).</summary>
+    /// <summary>A row was entered or left by the pointer: only mouse-over editor display conditions care.</summary>
+    private void OnRowPointerChanged(RowContainer row, bool entered) => OnPointerAffectsDisplay();
+
+    /// <summary>A cell was entered or left by the pointer: only mouse-over editor display conditions care.</summary>
+    private void OnCellPointerChanged(CellContainer cell, bool entered) => OnPointerAffectsDisplay();
+
+    private void OnPointerAffectsDisplay()
+    {
+        var any = CellEditorDisplayConditions;
+        foreach (var column in Columns)
+        {
+            any |= column.CellEditorDisplayConditions ?? CellEditorDisplayConditions;
+        }
+
+        if ((any & (Editing.CellEditorDisplayConditions.MouseOverCell | Editing.CellEditorDisplayConditions.MouseOverRow)) != 0)
+        {
+            RefreshCellStates();
+        }
+    }
+
+    /// <summary>
+    /// While a cell edits, only the editing keys are the grid's (<see cref="HandleEditingKey"/>);
+    /// everything else is the editor's. Otherwise Ctrl+A selects everything, F2 begins an edit
+    /// (<see cref="EditTriggers.BeginEditCommand"/>), and the navigation keys move the currency
+    /// (see <see cref="HandleNavigationKey"/>).
+    /// </summary>
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+
+        if (IsEditingCell)
+        {
+            // Keys the tunnel left (an open popup, or an editor that reads Enter and Tab itself
+            // first): the latter are handled after the editor, by OnKeyDownAfterEditor.
+            if (!EditorProcessesEnterKey && HandleEditingKey(e))
+            {
+                e.Handled = true;
+            }
+
+            return;
+        }
+
+        // A row still editing with no active cell (the user moved on within it): Enter commits
+        // it, Escape cancels it, Tab walks on; the other keys navigate as usual.
+        if (IsEditingRow && e.Key is Key.Return or Key.Escape or Key.Tab)
+        {
+            if (HandleEditingKey(e))
+            {
+                e.Handled = true;
+            }
+
+            return;
+        }
 
         if (e.Key == Key.A && (e.KeyModifiers & KeyModifiers.Control) != 0)
         {
@@ -961,9 +1169,88 @@ public class KeplerGrid : TemplatedControl
             return;
         }
 
+        if (e.Key == Key.F2 && (EditTriggers & Editing.EditTriggers.BeginEditCommand) != 0)
+        {
+            BeginEdit();
+            e.Handled = true;
+            return;
+        }
+
+        // The current cell's editor may claim a key as its activation gesture (Space on a check
+        // box, F4 or Alt+Down on a combo): the edit begins and the key is replayed into the editor.
+        var activation = ActivationColumn();
+        if (activation >= 0 && ActivationEditor(_currentIndex, activation) is { } editor && editor.ActivationGestures.MatchesKey(e))
+        {
+            ActivateWithKey(_currentIndex, activation, e);
+            e.Handled = true;
+            return;
+        }
+
         if (HandleNavigationKey(e.Key, e.KeyModifiers))
         {
             e.Handled = true;
+        }
+    }
+
+    /// <summary>
+    /// Typed text on a current cell whose editor activates on text (type-to-edit): the edit
+    /// begins, the editor's content is selected, and the text is replayed so it replaces it.
+    /// </summary>
+    protected override void OnTextInput(TextInputEventArgs e)
+    {
+        base.OnTextInput(e);
+
+        if (IsEditingCell || _inEditOperation || string.IsNullOrEmpty(e.Text))
+        {
+            return;
+        }
+
+        var activation = ActivationColumn();
+        if (activation >= 0 && ActivationEditor(_currentIndex, activation) is { } editor && editor.ActivationGestures.MatchesText(e))
+        {
+            ActivateWithText(_currentIndex, activation, e.Text);
+            e.Handled = true;
+        }
+    }
+
+    /// <summary>
+    /// Sees every press before its target (tunnel): a press outside the active editor ends the
+    /// edit — a refused commit swallows the press, Excel-style — and a press on a displayed but
+    /// inactive editor applies the click itself, since that editor handles the press and the
+    /// release path never runs. Presses inside popups (combo dropdowns, calendars) are separate
+    /// visual roots and never pass through here.
+    /// </summary>
+    private void OnPointerPressedPreview(object? sender, PointerPressedEventArgs e)
+    {
+        if (_rowsPresenter is null || !e.GetCurrentPoint(_rowsPresenter).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        var insideEditingCell = IsEditingCell
+            && e.Source is Visual source
+            && source.GetVisualAncestors().OfType<CellContainer>().FirstOrDefault() is { IsEditing: true };
+
+        if (IsEditingRow && !insideEditingCell)
+        {
+            if (!EndEdit())
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
+        if (insideEditingCell || _rowsPresenter.HitTest(e.GetCurrentPoint(_rowsPresenter).Position) is not { } hit)
+        {
+            return;
+        }
+
+        if (hit.Column >= 0
+            && hit.Column != RowsPresenter.SelectorColumn
+            && _provider?.GetRowKind(hit.Row) == RowKind.Item
+            && _rowsPresenter.CellAt(hit.Row, hit.Column) is { IsEditorDisplayed: true, IsEditing: false })
+        {
+            _rowsPresenter.ApplyEditorPress(hit.Row, hit.Column);
         }
     }
 
@@ -1356,6 +1643,14 @@ public class KeplerGrid : TemplatedControl
             _rowsPresenter.PointerPressed += OnRowsPointerPressed;
             _rowsPresenter.PropertyChanged -= OnSurfacePropertyChanged;
             _rowsPresenter.PropertyChanged += OnSurfacePropertyChanged;
+
+            // Cell states (read-only, editor display) follow realization, pointer movement and
+            // column surface changes; the grid is the one evaluator.
+            _rowsPresenter.RowsRealized += OnRowsRealized;
+            _rowsPresenter.RowPointerChanged += OnRowPointerChanged;
+            _rowsPresenter.CellPointerChanged += OnCellPointerChanged;
+            _rowsPresenter.EditSurfaceChanged += RefreshCellStates;
+            _rowsPresenter.GotFocus += OnRowsGotFocus;   // focus landing in a displayed editor starts its edit
         }
 
         if (_headersPresenter is not null)
@@ -1422,6 +1717,8 @@ public class KeplerGrid : TemplatedControl
     /// behavior. In cell selection unit the clicked cell focuses too, even under RowOnly —
     /// the behavior gates the keyboard, not the click. The gesture reports visual rows; the
     /// currency lives in view indexes, so the two are mapped (a group row carries no item).
+    /// The click triggers are evaluated once the currency landed: a single click on an editable
+    /// cell edits it, or a click on the cell that was already current.
     /// </summary>
     private void OnRowsNavigated(int row, int column)
     {
@@ -1440,8 +1737,21 @@ public class KeplerGrid : TemplatedControl
             && column != RowsPresenter.SelectorColumn
             && (NavigationBehavior != NavigationBehavior.RowOnly || SelectionUnit == SelectionUnit.Cell);
         var cellColumn = carriesColumn ? column : -1;
+        var wasCurrent = itemRow == _currentIndex && cellColumn == CurrentColumnIndex;
         MoveCurrent(itemRow, cellColumn, SelectionReason.PointerClick);
         _navigationAnchor = (itemRow, cellColumn);
+
+        if (cellColumn < 0 || IsEditingCell)
+        {
+            return;
+        }
+
+        var singleClick = (EditTriggers & Editing.EditTriggers.SingleClick) != 0;
+        var clickOnCurrent = (EditTriggers & Editing.EditTriggers.ClickOnCurrentCell) != 0 && wasCurrent;
+        if (singleClick || clickOnCurrent)
+        {
+            BeginEdit(itemRow, cellColumn);
+        }
     }
 
     /// <summary>Slides the rows vertically with the scroll offset; horizontal movement is per region.</summary>
@@ -1496,14 +1806,22 @@ public class KeplerGrid : TemplatedControl
 
     private void RebindView(IEnumerable? source)
     {
+        // The edit in flight belongs to the old view's items and transaction: it ends first.
+        if (IsEditingRow)
+        {
+            CancelEdit();
+        }
+
         _view.ItemProperties.CollectionChanged -= OnItemPropertiesChanged;
         _view.CollectionChanged -= OnViewItemsChanged;
         _view.GroupsChanged -= OnViewGroupsChanged;
+        UnhookEditNotifications(_view);
 
         _view = source as DataGridCollectionView ?? new DataGridCollectionView(source);
         _view.ItemProperties.CollectionChanged += OnItemPropertiesChanged;
         _view.CollectionChanged += OnViewItemsChanged;
         _view.GroupsChanged += OnViewGroupsChanged;
+        HookEditNotifications(_view);
         _view.AutoFilterMode = AutoFilterMode;
         _view.MaxGroupLevels = MaxGroupLevels;
         HookSortNotifications(_view);
@@ -1635,7 +1953,7 @@ public class KeplerGrid : TemplatedControl
         return SelectionModel.NormalizeRowRanges(indexes);
     }
 
-    /// <summary>Pushes the current item's visual row to the surface (the flat walk moves it around).</summary>
+    /// <summary>Pushes the current item's visual row to the surface (the flat walk moves it around), and re-evaluates the cell states that follow the currency.</summary>
     private void RefreshCurrentVisualRow()
     {
         if (_rowsPresenter is null)
@@ -1645,6 +1963,7 @@ public class KeplerGrid : TemplatedControl
 
         var visual = _provider?.GetVisualRow(_currentIndex);
         _rowsPresenter.Current = visual is { } v ? (v, CurrentColumnIndex) : null;
+        RefreshCellStates();
     }
 
     /// <summary>
@@ -1672,10 +1991,15 @@ public class KeplerGrid : TemplatedControl
         }
     }
 
-    /// <summary>Column set changes: re-resolve the bindings, and drop a removed current column.</summary>
+    /// <summary>Column set changes: re-resolve the bindings, drop a removed current column, and cancel an edit whose column is gone.</summary>
     private void OnColumnsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         RefreshColumns();
+
+        if (_editState?.EditingCell is { } active && !Columns.Contains(active.Column))
+        {
+            CancelEdit();
+        }
 
         if (CurrentColumn is { } current && !Columns.Contains(current))
         {
@@ -1698,10 +2022,12 @@ public class KeplerGrid : TemplatedControl
     /// The view's items changed under the grid (an edit on a live source, a sort or filter
     /// reset): the selection and the currency shift with the moved indexes, a reset remaps both
     /// by item identity (SelectedItems and CurrentItem hold the references), and the rows surface
-    /// re-realizes, since kept indexes can alias other items.
+    /// re-realizes, since kept indexes can alias other items. An in-place change of a tracked
+    /// item (the Replace the view relays for a property change) rebinds only its row.
     /// </summary>
     private void OnViewItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        var inPlace = false;
         switch (e.Action)
         {
             case NotifyCollectionChangedAction.Add:
@@ -1713,9 +2039,23 @@ public class KeplerGrid : TemplatedControl
                 ShiftCurrentAfterRemove(e.OldStartingIndex, e.OldItems?.Count ?? 0);
                 break;
             case NotifyCollectionChangedAction.Replace:
-                _selection.ItemsRemoved(e.OldStartingIndex, e.OldItems?.Count ?? 0);
-                _selection.ItemsInserted(e.OldStartingIndex, e.NewItems?.Count ?? 0);
-                RefreshCurrentItemAfterReplace();
+                if (e.NewItems is { Count: 1 } && e.OldItems is { Count: 1 }
+                    && e.NewStartingIndex == e.OldStartingIndex
+                    && ReferenceEquals(e.NewItems[0], e.OldItems[0]))
+                {
+                    // The same item at the same place: no row moved, so nothing re-realizes and
+                    // the selection is untouched (the Remove+Insert pair would cut its range).
+                    inPlace = true;
+                    RefreshCurrentItemAfterReplace();
+                    RebindRow(e.NewItems[0]);
+                }
+                else
+                {
+                    _selection.ItemsRemoved(e.OldStartingIndex, e.OldItems?.Count ?? 0);
+                    _selection.ItemsInserted(e.OldStartingIndex, e.NewItems?.Count ?? 0);
+                    RefreshCurrentItemAfterReplace();
+                }
+
                 break;
             case NotifyCollectionChangedAction.Move:
                 _selection.ItemsRemoved(e.OldStartingIndex, 1);
@@ -1736,7 +2076,26 @@ public class KeplerGrid : TemplatedControl
                 break;
         }
 
-        _rowsPresenter?.InvalidateRows();
+        // The editing row follows its item to wherever the view put it, before anything is
+        // released; an item that left the view takes its edit with it.
+        if (_editState is { } editing)
+        {
+            var newIndex = _view.IndexOf(editing.Item);
+            if (newIndex < 0)
+            {
+                CancelEdit();
+            }
+            else
+            {
+                _rowsPresenter?.Pin(editing.Item, _provider?.GetVisualRow(newIndex));
+            }
+        }
+
+        if (!inPlace)
+        {
+            _rowsPresenter?.InvalidateRows();
+        }
+
         SyncSelectionProjections();
         if ((AutoScrollCurrentItem & AutoScrollCurrentItemTriggers.ItemsSourceChanged) != 0 && _currentIndex >= 0)
         {
@@ -1803,6 +2162,7 @@ public class KeplerGrid : TemplatedControl
             // Columns that joined while a sort was already in place (auto-generation after a
             // view swap, explicit columns added later) need their SortingLevel initialized.
             RefreshSortLevels();
+            RefreshCellStates();
         }
         finally
         {

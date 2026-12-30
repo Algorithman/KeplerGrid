@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Linq;
 using Avalonia;
 using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
@@ -15,6 +16,67 @@ public class AutomationPeerTests
 {
     private static ObservableCollection<ControlPerson> People(int count = 3) =>
         new(Enumerable.Range(1, count).Select(i => new ControlPerson { Id = i, Name = $"Person {i}", Age = 20 + i }));
+
+    // ---- Value pattern ---------------------------------------------------------------------------
+
+    [AvaloniaFact]
+    public void A_cell_peer_exposes_its_value_and_whether_it_can_be_edited()
+    {
+        var grid = GridWithColumns(new Column { FieldName = "Name", Width = new GridLength(150) }, new Column { FieldName = "Age", Width = new GridLength(100) });
+        grid.ItemsSource = People(2);
+        Host(grid);
+
+        var name = new CellContainerAutomationPeer(grid.Rows!.CellAt(0, 0)!);
+
+        Assert.Same(name, name.GetProvider<IValueProvider>());
+        Assert.Equal("Person 1", name.Value);
+        Assert.Equal("Person 1", name.GetName());
+        Assert.False(name.IsReadOnly);
+
+        grid.Columns["Name"]!.ReadOnly = true;
+        Dispatcher.UIThread.RunJobs();
+        Assert.True(name.IsReadOnly);
+    }
+
+    [AvaloniaFact]
+    public void A_cell_peer_shows_the_buffer_while_the_cell_edits()
+    {
+        var grid = GridWithColumns(new Column { FieldName = "Name", Width = new GridLength(150) });
+        grid.NavigationBehavior = NavigationBehavior.CellOnly;
+        grid.ItemsSource = People(1);
+        Host(grid);
+        grid.MoveCurrentToIndex(0, 0);
+        grid.BeginEdit();
+        var peer = new CellContainerAutomationPeer(grid.Rows!.CellAt(0, 0)!);
+
+        Assert.Equal("Person 1", peer.Value);   // the buffer, not the item's type name (the template's data context)
+    }
+
+    [AvaloniaFact]
+    public void A_cell_peer_writes_its_value_through_the_grids_edit_path()
+    {
+        var grid = GridWithColumns(new Column { FieldName = "Name", Width = new GridLength(150) }, new Column { FieldName = "Age", Width = new GridLength(100) });
+        grid.ItemsSource = People(1);
+        Host(grid);
+        var age = new CellContainerAutomationPeer(grid.Rows!.CellAt(0, 1)!);
+
+        age.SetValue("42");
+
+        Assert.Equal(42, ((ControlPerson)grid.View[0]).Age);   // the string became the property's type
+        Assert.False(grid.IsEditingRow);
+        Assert.Equal("42", age.Value);
+    }
+
+    [AvaloniaFact]
+    public void A_read_only_cell_peer_refuses_writes()
+    {
+        var grid = GridWithColumns(new Column { FieldName = "Name", Width = new GridLength(150), ReadOnly = true });
+        grid.ItemsSource = People(1);
+        Host(grid);
+
+        Assert.Throws<InvalidOperationException>(() => new CellContainerAutomationPeer(grid.Rows!.CellAt(0, 0)!).SetValue("x"));
+        Assert.Equal("Person 1", ((ControlPerson)grid.View[0]).Name);
+    }
 
     private static KeplerGrid GridWithColumns(params Column[] columns)
     {

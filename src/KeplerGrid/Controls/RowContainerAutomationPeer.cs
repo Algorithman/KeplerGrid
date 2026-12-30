@@ -28,6 +28,11 @@ public class RowContainerAutomationPeer : ControlAutomationPeer
 
     protected override string? GetNameCore()
     {
+        if (Row.IsInsertionRow)
+        {
+            return "New item row";   // the insertion row: a screen reader names it, not its empty cells
+        }
+
         var columns = (Row.Parent as RowsPresenter)?.Columns;
         if (columns is not null)
         {

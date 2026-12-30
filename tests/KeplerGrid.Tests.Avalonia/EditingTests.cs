@@ -245,7 +245,7 @@ public class EditingTests
     }
 
     [AvaloniaFact]
-    public void Enter_moves_the_currency_down_one_row()
+    public void Enter_moves_the_currency_to_the_next_editable_cell()
     {
         var grid = EditTestHelpers.Grid();
         var window = EditTestHelpers.Host(grid);
@@ -254,20 +254,46 @@ public class EditingTests
 
         EditTestHelpers.Press(grid, window, Key.Return);
 
-        Assert.Equal((1, 1), (grid.SelectedIndex, grid.CurrentColumnIndex));
+        Assert.Equal((0, 2), (grid.SelectedIndex, grid.CurrentColumnIndex));
     }
 
     [AvaloniaFact]
-    public void Shift_Enter_moves_the_currency_up()
+    public void Enter_on_the_last_cell_moves_to_the_next_records_first_editable_cell()
     {
         var grid = EditTestHelpers.Grid();
         var window = EditTestHelpers.Host(grid);
-        grid.MoveCurrentToIndex(1, 1);
+        grid.MoveCurrentToIndex(0, 2);   // Age, the row's last editable cell
+        grid.BeginEdit();
+
+        EditTestHelpers.Press(grid, window, Key.Return);
+
+        Assert.Equal((1, 1), (grid.SelectedIndex, grid.CurrentColumnIndex));   // the next record's first editable cell
+    }
+
+    [AvaloniaFact]
+    public void Shift_Enter_moves_the_currency_to_the_previous_editable_cell()
+    {
+        var grid = EditTestHelpers.Grid();
+        var window = EditTestHelpers.Host(grid);
+        grid.MoveCurrentToIndex(1, 2);
         grid.BeginEdit();
 
         EditTestHelpers.Press(grid, window, Key.Return, RawInputModifiers.Shift);
 
-        Assert.Equal((0, 1), (grid.SelectedIndex, grid.CurrentColumnIndex));
+        Assert.Equal((1, 1), (grid.SelectedIndex, grid.CurrentColumnIndex));
+    }
+
+    [AvaloniaFact]
+    public void Shift_Enter_on_the_first_editable_cell_moves_to_the_previous_records_last_editable_cell()
+    {
+        var grid = EditTestHelpers.Grid();
+        var window = EditTestHelpers.Host(grid);
+        grid.MoveCurrentToIndex(1, 1);   // Name: the row's first editable cell (Id has no setter)
+        grid.BeginEdit();
+
+        EditTestHelpers.Press(grid, window, Key.Return, RawInputModifiers.Shift);
+
+        Assert.Equal((0, 2), (grid.SelectedIndex, grid.CurrentColumnIndex));
     }
 
     [AvaloniaFact]
@@ -640,7 +666,10 @@ public class EditingTests
         EditTestHelpers.Press(grid, window, Key.Return);
 
         Assert.Equal(-1, grid.View.IndexOf(item));
-        Assert.Equal("Person 2", ((EditablePerson)grid.CurrentItem!).Name);
+        // The currency lands on the item that took the place, then Enter walks on per its
+        // contract: past that row's last editable cell, into the next record's first editable one.
+        Assert.Equal("Person 3", ((EditablePerson)grid.CurrentItem!).Name);
+        Assert.Equal((1, 1), (grid.SelectedIndex, grid.CurrentColumnIndex));
     }
 
     // ---- Programmatic writes -------------------------------------------------------------------------------

@@ -37,7 +37,9 @@ public enum RowKind
     /// <summary>A group's header row.</summary>
     GroupHeader,
     /// <summary>A group's footer row.</summary>
-    GroupFooter
+    GroupFooter,
+    /// <summary>The grid's insertion row: a blank placeholder for creating a new item, not backed by a view item.</summary>
+    InsertionRow
 }
 
 /// <summary>One row of the flattened display walk: an item, or a group header/footer.</summary>

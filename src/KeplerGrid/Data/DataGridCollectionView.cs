@@ -280,6 +280,14 @@ public sealed partial class DataGridCollectionView :
         switch (e.Action)
         {
             case NotifyCollectionChangedAction.Add:
+                // Our own CommitNew echo: the pending item is already mirrored, tracked and
+                // grouped — its source add is ours, and re-admitting it would duplicate the row.
+                // (Only CommitNew adds the pending item to the source, one item at a time.)
+                if (e.NewItems is { Count: 1 } && ReferenceEquals(e.NewItems[0], _pendingNew))
+                {
+                    break;
+                }
+
                 if (e.NewStartingIndex >= 0 && e.NewItems is { Count: > 0 })
                 {
                     _allItems.InsertRange(Math.Min(e.NewStartingIndex, _allItems.Count), e.NewItems.Cast<object>());

@@ -742,6 +742,12 @@ public partial class KeplerGrid : TemplatedControl
     /// </summary>
     private bool MoveCurrent(int row, int column, SelectionReason reason)
     {
+        if (_currentInsertionRow)
+        {
+            _currentInsertionRow = false;   // a real currency move leaves the insertion row
+            RefreshCurrentVisualRow();
+        }
+
         if (_view.Count == 0)
         {
             row = -1;
@@ -863,6 +869,7 @@ public partial class KeplerGrid : TemplatedControl
     /// <summary>Silently re-indexes the currency after a view mutation (structural shifts raise no events).</summary>
     private void SetCurrentIndexSilently(int index)
     {
+        _currentInsertionRow = false;
         _currentIndex = index;
         _currentItem = index >= 0 && index < _view.Count ? _view[index] : null;
         _movingCurrency = true;
@@ -927,7 +934,22 @@ public partial class KeplerGrid : TemplatedControl
 
     private void BringCurrentIntoView()
     {
-        if (_currentIndex < 0 || _rowsPresenter is null)
+        if (_rowsPresenter is null)
+        {
+            return;
+        }
+
+        if (_currentInsertionRow)
+        {
+            if (InsertionRowVisual() is { } ghostRow)
+            {
+                _rowsPresenter.BringIntoView(ghostRow, null);
+            }
+
+            return;
+        }
+
+        if (_currentIndex < 0)
         {
             return;
         }
@@ -1043,6 +1065,15 @@ public partial class KeplerGrid : TemplatedControl
         else if (change.Property == AutoGenerateColumnsProperty)
         {
             RefreshColumns();
+        }
+        else if (change.Property == ShowInsertionRowProperty)
+        {
+            OnShowInsertionRowChanged(change.GetNewValue<bool>());
+        }
+        else if (change.Property == ReadOnlyProperty)
+        {
+            // A read-only grid hides the insertion row; opening it up brings it back.
+            UpdateInsertionRowAvailability();
         }
         else if (change.Property == SelectionUnitProperty)
         {
@@ -1169,6 +1200,17 @@ public partial class KeplerGrid : TemplatedControl
             return;
         }
 
+        if (e.Key == Key.Delete && IsDeleteCommandEnabled && !EditorPopupIsOpen())
+        {
+            // Not while a cell edits: the editor owns Delete (a caret key). A press on an
+            // editing grid without an active editor deletes the selection.
+            if (!IsEditingCell && DeleteSelectedItems())
+            {
+                e.Handled = true;
+                return;
+            }
+        }
+
         if (e.Key == Key.F2 && (EditTriggers & Editing.EditTriggers.BeginEditCommand) != 0)
         {
             BeginEdit();
@@ -1178,6 +1220,18 @@ public partial class KeplerGrid : TemplatedControl
 
         // The current cell's editor may claim a key as its activation gesture (Space on a check
         // box, F4 or Alt+Down on a combo): the edit begins and the key is replayed into the editor.
+        if (_currentInsertionRow && (EditTriggers & Editing.EditTriggers.ActivationGesture) != 0)
+        {
+            var column = CurrentColumnIndex;
+            var ghostEditor = column >= 0 ? ResolveCellEditor(Columns[column], null) : null;
+            if (ghostEditor is { EditTemplate: not null } && ghostEditor.ActivationGestures.MatchesKey(e))
+            {
+                BeginInsertionEdit(column, focused => ReplayKey(focused, e));
+                e.Handled = true;
+                return;
+            }
+        }
+
         var activation = ActivationColumn();
         if (activation >= 0 && ActivationEditor(_currentIndex, activation) is { } editor && editor.ActivationGestures.MatchesKey(e))
         {
@@ -1202,6 +1256,19 @@ public partial class KeplerGrid : TemplatedControl
 
         if (IsEditingCell || _inEditOperation || string.IsNullOrEmpty(e.Text))
         {
+            return;
+        }
+
+        // Typing over the insertion row starts the insertion; the text replays into the new
+        // cell's editor once it exists (type-to-edit).
+        if (_currentInsertionRow
+            && (EditTriggers & Editing.EditTriggers.ActivationGesture) != 0
+            && CurrentColumnIndex >= 0
+            && ResolveCellEditor(Columns[CurrentColumnIndex], null) is { EditTemplate: not null } ghostEditor
+            && ghostEditor.ActivationGestures.MatchesText(e))
+        {
+            BeginInsertionEdit(CurrentColumnIndex, focused => ReplayText(focused, e.Text));
+            e.Handled = true;
             return;
         }
 
@@ -1264,14 +1331,18 @@ public partial class KeplerGrid : TemplatedControl
     private bool HandleNavigationKey(Key key, KeyModifiers modifiers)
     {
         var behavior = NavigationBehavior;
-        if (behavior == NavigationBehavior.None || _view.Count == 0 || Columns.Count == 0)
+        if (behavior == NavigationBehavior.None || Columns.Count == 0)
         {
             return false;
         }
 
         if (key == Key.Space)
         {
-            ToggleCurrent();
+            if (!_currentInsertionRow)   // the insertion row backs no item to toggle
+            {
+                ToggleCurrent();
+            }
+
             return true;
         }
 
@@ -1283,7 +1354,13 @@ public partial class KeplerGrid : TemplatedControl
         // With no currency yet, the first key places it on the starting position (the
         // selection's first row, else the top-left) instead of moving off it. Vertical
         // movement walks the VISIBLE rows — grouping interleave headers and hide collapsed
-        // members, so flat view indexes would jump the currency out of sight.
+        // members, so flat view indexes would jump the currency out of sight. The insertion
+        // row participates as the walk's tail: Down/PageDown/Tab-wrap reach it, Up leaves it.
+        if (behavior == NavigationBehavior.None || (WalkRowCount() == 0 && InsertionRowVisual() is null))
+        {
+            return false;
+        }
+
         var hadCurrent = _currentIndex >= 0;
         var column = CurrentColumnIndex >= 0 ? CurrentColumnIndex : 0;
         var columnCount = Columns.Count;
@@ -1351,7 +1428,11 @@ public partial class KeplerGrid : TemplatedControl
         else
         {
             int? start;
-            if (hadCurrent)
+            if (_currentInsertionRow)
+            {
+                start = InsertionRowVisual();   // the keyboard moves off the insertion row itself
+            }
+            else if (hadCurrent)
             {
                 start = CurrentVisualRow(true, rowDelta);
             }
@@ -1369,13 +1450,42 @@ public partial class KeplerGrid : TemplatedControl
 
             if (start is not { } startVisual)
             {
+                // Nothing visible to start from (an empty view): moving down reaches the
+                // insertion row when it is shown; Shift keeps its selection out of it.
+                if (rowDelta > 0 && (modifiers & KeyModifiers.Shift) == 0 && InsertionRowVisual() is { })
+                {
+                    SetInsertionRowCurrent(column);
+                }
+
                 return true;
             }
 
-            var viewIndex = ResolveItemRow(hadCurrent ? startVisual + rowDelta : startVisual, rowDelta);
+            var viewIndex = ResolveItemRow(hadCurrent || _currentInsertionRow ? startVisual + rowDelta : startVisual, rowDelta);
             if (viewIndex is not { } viewRow)
             {
-                return true;   // no visible item in the travel direction
+                // No visible item in the travel direction (a grouped walk past its tail):
+                // moving down lands on the insertion row when it is shown; Shift consumes the
+                // key without pointing the selection at it.
+                if (rowDelta > 0 && (modifiers & KeyModifiers.Shift) == 0 && InsertionRowVisual() is { })
+                {
+                    SetInsertionRowCurrent(column);
+                }
+
+                return true;
+            }
+
+            // In an ungrouped walk the resolution clamps back onto the last item instead of
+            // running past it — so moving down from the last visible item (the insertion row's
+            // own position included) lands on the insertion row here. Shift never points the
+            // selection at it.
+            if (rowDelta > 0
+                && (modifiers & KeyModifiers.Shift) == 0
+                && InsertionRowVisual() is { }
+                && LastVisibleItemRow() is { } lastItem
+                && startVisual >= lastItem)
+            {
+                SetInsertionRowCurrent(column);
+                return true;
             }
 
             row = viewRow;
@@ -1730,6 +1840,23 @@ public partial class KeplerGrid : TemplatedControl
         var viewRow = _provider?.GetItemIndex(row);
         if (viewRow is not { } itemRow)
         {
+            // The insertion row: currency lands on it — a UI-only move; it selects nothing —
+            // and the click triggers begin the insertion: SingleClick on the first click,
+            // ClickOnCurrentCell when the clicked cell was already the current one.
+            if (_provider?.GetRowKind(row) == Data.RowKind.InsertionRow
+                && column >= 0
+                && column != RowsPresenter.SelectorColumn)
+            {
+                var wasGhostCurrent = _currentInsertionRow && CurrentColumnIndex == column;
+                SetInsertionRowCurrent(column);
+                if (!IsEditingCell
+                    && ((EditTriggers & Editing.EditTriggers.SingleClick) != 0
+                        || ((EditTriggers & Editing.EditTriggers.ClickOnCurrentCell) != 0 && wasGhostCurrent)))
+                {
+                    BeginInsertionEdit(column);
+                }
+            }
+
             return;
         }
 
@@ -1828,6 +1955,7 @@ public partial class KeplerGrid : TemplatedControl
 
         _provider = new ViewRowProvider(_view);
         WireGroupProvider();
+        UpdateInsertionRowAvailability();
         if (_rowsPresenter is not null)
         {
             _rowsPresenter.RowProvider = _provider;
@@ -1961,7 +2089,9 @@ public partial class KeplerGrid : TemplatedControl
             return;
         }
 
-        var visual = _provider?.GetVisualRow(_currentIndex);
+        var visual = _currentInsertionRow
+            ? InsertionRowVisual()
+            : _provider?.GetVisualRow(_currentIndex);
         _rowsPresenter.Current = visual is { } v ? (v, CurrentColumnIndex) : null;
         RefreshCellStates();
     }
@@ -2027,6 +2157,7 @@ public partial class KeplerGrid : TemplatedControl
     /// </summary>
     private void OnViewItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        UpdateInsertionRowAvailability();   // AddNew (ours or the app's) hides the ghost; its cancel or a refresh brings it back
         var inPlace = false;
         switch (e.Action)
         {

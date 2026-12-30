@@ -15,17 +15,23 @@ namespace KeplerGrid.Tests.Avalonia;
 
 public class RowsPresenterTests
 {
-    private sealed class TestProvider : IRowProvider
+    internal sealed class TestProvider : IRowProvider
     {
         public List<object> Items { get; set; } = new();
-        public int Count => Items.Count;
-        public object? GetItem(int index) => index >= 0 && index < Items.Count ? Items[index] : null;
-        public RowKind GetRowKind(int index) => RowKind.Item;
-        public int? GetItemIndex(int index) => index >= 0 && index < Items.Count ? index : null;
+
+        /// <summary>Whether one blank insertion row is synthesized past the items (as the grid's provider does).</summary>
+        public bool GhostRow { get; set; }
+
+        public int Count => Items.Count + (GhostRow ? 1 : 0);
+        public object? GetItem(int index) => IsGhost(index) ? null : index >= 0 && index < Items.Count ? Items[index] : null;
+        public RowKind GetRowKind(int index) => IsGhost(index) ? RowKind.InsertionRow : RowKind.Item;
+        public int? GetItemIndex(int index) => IsGhost(index) ? null : index >= 0 && index < Items.Count ? index : null;
         public int? GetVisualRow(int viewIndex) => viewIndex >= 0 && viewIndex < Items.Count ? viewIndex : null;
         public List<(RowContainer Container, int Index)> Binds { get; } = new();
         public void BindItemRow(RowContainer container, int index) => Binds.Add((container, index));
         public void BindGroupRow(GroupRowContainer container, int index) { }
+
+        private bool IsGhost(int index) => GhostRow && index == Count - 1;
     }
 
     private static TestProvider Provider(int count) =>
@@ -433,5 +439,82 @@ public class RowsPresenterTests
         Assert.Equal("C2", presenter.CellAt(0, 2)?.Column?.FieldName);
         Assert.Null(presenter.CellAt(0, 7));      // not visible
         Assert.Null(presenter.CellAt(9, 0));      // no such row
+    }
+
+    // ---- Insertion row -----------------------------------------------------------------------
+
+    [AvaloniaFact]
+    public void The_insertion_row_realizes_at_the_bottom_and_survives_scrolling()
+    {
+        var (_, presenter, provider) = Host(10);
+        provider.GhostRow = true;
+        presenter.InvalidateRows();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(5, presenter.RealizedCount);   // the window shows items only; the ghost is off-window
+        presenter.Offset = new Vector(0, (11 - 5) * 24);   // scroll to the bottom: the ghost slides in
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal([6, 7, 8, 9, 10], RealizedIndexes(presenter));
+        var ghost = presenter.RealizedRows.Single(r => r.Index == 10);
+        Assert.True(ghost.IsInsertionRow);
+        Assert.False(ghost.IsEditing);
+        Assert.Null(ghost.Item);
+        Assert.Equal(-1, ghost.ItemIndex);
+    }
+
+    [AvaloniaFact]
+    public void An_empty_source_with_an_insertion_row_still_realizes_it()
+    {
+        var (_, presenter, provider) = Host(0);
+        provider.GhostRow = true;
+        presenter.InvalidateRows();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(1, presenter.RealizedCount);
+        var ghost = presenter.RealizedRows.Single();
+        Assert.True(ghost.IsInsertionRow);
+        Assert.Null(ghost.Item);
+    }
+
+    [AvaloniaFact]
+    public void A_ghost_row_flipping_to_the_pending_item_rebinds_in_place()
+    {
+        // The insertion edit lands the pending item in the ghost's visual slot; a kept
+        // container must flip its identity and pick up the item without a re-realize.
+        var (_, presenter, provider) = Host(4);
+        provider.GhostRow = true;
+        presenter.InvalidateRows();
+        Dispatcher.UIThread.RunJobs();
+        var ghost = presenter.RealizedRows.Single(r => r.Index == 4);
+
+        provider.Items.Add("pending");
+        provider.GhostRow = false;
+        presenter.InvalidateMeasure();   // a re-plan that keeps the containers: the flip runs in the Keep path
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.False(ghost.IsInsertionRow);
+        Assert.Equal("pending", presenter.RealizedRows.Single(r => r.Index == 4).Item);
+        Assert.Contains((ghost, 4), provider.Binds);   // the item row was rebound
+    }
+
+    [AvaloniaFact]
+    public void A_pending_row_flipping_back_to_the_ghost_loses_the_stale_content()
+    {
+        var (_, presenter, provider) = Host(5);
+        presenter.InvalidateRows();
+        Dispatcher.UIThread.RunJobs();
+        var row = presenter.RealizedRows.Single(r => r.Index == 4);
+        Assert.False(row.IsInsertionRow);
+
+        // The insertion ended by cancel: the last item is gone and the ghost takes the slot.
+        provider.Items.RemoveAt(4);
+        provider.GhostRow = true;
+        presenter.InvalidateMeasure();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(row.IsInsertionRow);
+        Assert.Null(row.Item);
+        Assert.Equal(-1, row.ItemIndex);
     }
 }

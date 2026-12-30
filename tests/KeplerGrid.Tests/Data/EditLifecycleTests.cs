@@ -230,6 +230,38 @@ public class EditLifecycleTests
     }
 
     [Fact]
+    public void Committing_a_pending_item_on_a_notifying_source_does_not_duplicate_the_row()
+    {
+        // AddNew mirrors the item so the pending row is visible; the source's own Add echo of
+        // the commit must not mirror it a second time.
+        var view = View(out var source);
+        var item = (EditableItem)view.AddNew()!;
+        item.Name = "once";
+
+        view.CommitNew();
+
+        Assert.Equal(3, source.Count);
+        Assert.Equal(3, view.Count);
+        Assert.Equal(1, view.Count(i => ReferenceEquals(i, item)));
+    }
+
+    [Fact]
+    public void Committing_a_pending_item_on_a_sorted_non_notifying_source_places_it_in_sort_position()
+    {
+        // A non-notifying source raises no echo, so the commit itself must re-place the item.
+        var view = new DataGridCollectionView(Source().ToList());
+        view.SortDescriptions.Add(new SortDescription("Age", SortDirection.Ascending));
+        var item = (EditableItem)view.AddNew()!;
+        item.Age = 10;
+
+        view.CommitNew();
+
+        Assert.Equal(0, view.IndexOf(item));
+        Assert.Equal(3, view.Count);
+        Assert.Equal(1, view.Count(i => ReferenceEquals(i, item)));
+    }
+
+    [Fact]
     public void AddNew_throws_when_the_source_cannot_accept_items()
     {
         var view = new DataGridCollectionView(new ReadOnlyCollection<EditableItem>(Source().ToList()));

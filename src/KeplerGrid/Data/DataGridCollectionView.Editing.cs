@@ -101,7 +101,7 @@ public sealed partial class DataGridCollectionView
     public Func<object>? NewItemFactory { get; set; }
 
     /// <summary><see langword="true"/> when the source can accept new items and the item type is creatable.</summary>
-    public bool CanAddNewItems => Source is IList { IsReadOnly: false } && !ItemType.IsAbstract && ItemType != typeof(object);
+    public bool CanAddNewItems => Source is IList { IsReadOnly: false, IsFixedSize: false } && !ItemType.IsAbstract && ItemType != typeof(object);
 
     /// <summary>
     /// <see langword="true"/> when items can be edited. Editing writes through the item object itself,
@@ -110,7 +110,7 @@ public sealed partial class DataGridCollectionView
     public bool CanEditItems => AllowEdit && Source is not null;
 
     /// <summary><see langword="true"/> when the source can remove items.</summary>
-    public bool CanRemoveItems => AllowRemove && Source is IList { IsReadOnly: false };
+    public bool CanRemoveItems => AllowRemove && Source is IList { IsReadOnly: false, IsFixedSize: false };
 
     public bool IsAddingNew => _pendingNew is not null;
 
@@ -197,11 +197,22 @@ public sealed partial class DataGridCollectionView
         if (!committing.Handled && Source is IList list)
         {
             list.Add(item);
-            // The source's own change notification (if any) will mirror the item; otherwise the
-            // mirror already contains it, so nothing else to do.
+            // The source's own change notification (if any) mirrors the item through
+            // OnSourceCollectionChanged, which skips the pending item — its add is ours.
         }
 
         _pendingNew = null;
+
+        // AddNew placed the item at the end, bypassing admission so the insertion row stays
+        // visible. The source echo that would re-place it on a sorted view is skipped above,
+        // and a non-notifying source raises none, so put it in its sorted position here. A
+        // deferral scope reconciles everything on its dispose instead.
+        if (_deferRefreshCount == 0 && !committing.Handled && SortDescriptions.Count > 0 && EnsureSortedPosition(item))
+        {
+            OnCollectionChanged(new System.Collections.Specialized.NotifyCollectionChangedEventArgs(
+                System.Collections.Specialized.NotifyCollectionChangedAction.Reset));
+        }
+
         NewItemCommitted?.Invoke(this, new NewItemCommittedEventArgs(item, index));
     }
 

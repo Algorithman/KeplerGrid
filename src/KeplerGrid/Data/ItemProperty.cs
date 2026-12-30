@@ -391,10 +391,15 @@ public sealed record ItemProperty
     /// <summary>
     /// <see langword="true"/> when cells on the insertion row cannot be edited. Unbound properties
     /// edit only while a <see cref="CommittingValue"/> handler is attached.
+    /// <see cref="OverrideReadOnlyForInsertion"/> re-opens a read-only property — but only one that
+    /// actually has a setter to write through; a getter-only property stays read-only.
     /// </summary>
     public bool IsReadOnlyDuringInsertion => IsBound
-        ? IsReadOnly && !IsKey && !OverrideReadOnlyForInsertion
+        ? !HasWritableAccessor || (IsReadOnly && !IsKey && !OverrideReadOnlyForInsertion)
         : !HasCommittingValueHandler;
+
+    /// <summary>Whether the bound accessor's path ends at a settable leaf.</summary>
+    private bool HasWritableAccessor => _accessor is { IsReadOnly: false };
 
     // ---- Events -----------------------------------------------------------------------------
 
@@ -437,8 +442,24 @@ public sealed record ItemProperty
     /// Writes <paramref name="value"/> for <paramref name="item"/>.
     /// </summary>
     /// <exception cref="InvalidOperationException">The property is read-only, or (unbound) the handler did not accept the value.</exception>
-    public void SetValue(object? item, object? value)
+    public void SetValue(object? item, object? value) => SetValue(item, value, forInsertion: false);
+
+    /// <summary>
+    /// Writes <paramref name="value"/> for <paramref name="item"/> in the insertion context:
+    /// when <paramref name="forInsertion"/> is set, a property marked read-only but
+    /// <see cref="OverrideReadOnlyForInsertion"/> writes through its setter. A getter-only
+    /// property still cannot be written (there is no setter to go through).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The property is read-only, or (unbound) the handler did not accept the value.</exception>
+    public void SetValue(object? item, object? value, bool forInsertion)
     {
+        if (forInsertion && OverrideReadOnlyForInsertion && IsBound && _accessor is { IsReadOnly: false })
+        {
+            var raw = Converter is null ? value : Converter.ConvertBack(value, ConverterCulture);
+            _accessor.SetValue(item, raw);
+            return;
+        }
+
         if (IsReadOnly)
         {
             throw new InvalidOperationException($"Property '{Name}' is read-only.");
@@ -456,8 +477,8 @@ public sealed record ItemProperty
             return;
         }
 
-        var raw = Converter is null ? value : Converter.ConvertBack(value, ConverterCulture);
-        _accessor!.SetValue(item, raw);
+        var rawValue = Converter is null ? value : Converter.ConvertBack(value, ConverterCulture);
+        _accessor!.SetValue(item, rawValue);
     }
 
     /// <summary><see langword="true"/> when this property can be written in the given context.</summary>

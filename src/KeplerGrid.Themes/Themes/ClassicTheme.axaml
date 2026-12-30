@@ -111,6 +111,10 @@
         <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicMutedTextBrush}" />
         <Setter Property="FontSize" Value="8" />
     </Style>
+    <Style Selector="kgc|RowContainer:insertion TextBlock.kg-row-selector-glyph">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicMutedTextBrush}" />
+        <Setter Property="FontSize" Value="9" />
+    </Style>
 
     <!-- The group-by bar -->
     <Style Selector="kgc|GroupByPanel">

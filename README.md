@@ -40,7 +40,22 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 
 ## Status
 
-🚧 Early development. Tier 1 is done — table view with recycling, fixed columns, multi-column sort, filter row, auto-filter, grouping, selection and currency, foreign-key display values, theming. Tier 2 is under way: the editing pipeline landed (triggers, type-to-edit, default editors by type, custom editors, templated cells, commit timing, read-only layering, unbound columns); validation, the insertion row, search, stats, settings persistence and the rest follow.
+🚧 Early development. Tier 1 is done — table view with recycling, fixed columns, multi-column sort, filter row, auto-filter, grouping, selection and currency, foreign-key display values, theming. Tier 2 is under way: the editing pipeline landed (triggers, type-to-edit, default editors by type, custom editors, templated cells, commit timing, read-only layering, unbound columns), and so did the insertion row — an opt-in placeholder row below the data that edits a new item through the same pipeline, with Default/Continuous modes, default seeding, empty-commit discard, `OverrideReadOnlyForInsertion` and opt-in Delete-key removal with confirmation and per-item failure policy; validation, search, stats, settings persistence and the rest follow.
+
+### Insertion row
+
+```xml
+<k:KeplerGrid ShowInsertionRow="True"
+              InsertionMode="Continuous"
+              IsDeleteCommandEnabled="True" />
+```
+
+```csharp
+grid.InitializingInsertionRow += (_, e) => ((Employee)e.Item).DepartmentId = 1;   // defaults, not user input
+grid.DeletingSelectedItems += (_, e) => e.Cancel = !Confirm(e.Items);             // the confirmation seam
+```
+
+Editing any cell of the ★ row starts the view's new-item transaction; leaving the row commits what the user typed and discards what they only looked at.
 
 ## Getting started
 

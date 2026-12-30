@@ -47,8 +47,17 @@
             </StackPanel>
             <CheckBox x:Name="EditingCheck" Content="Allow editing" Margin="0,0,16,0" IsCheckedChanged="OnEditingChanged" />
             <CheckBox x:Name="EditOnClickCheck" Content="Edit on click" Margin="0,0,16,0" IsCheckedChanged="OnEditOnClickChanged" />
+            <CheckBox x:Name="AddingCheck" Content="Allow adding" Margin="0,0,16,0" IsCheckedChanged="OnAllowAddingChanged" />
+            <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,16,0">
+                <TextBlock VerticalAlignment="Center" Text="Insertion:" />
+                <ComboBox x:Name="InsertionModeBox" SelectedIndex="0" MinWidth="110" IsEnabled="False" VerticalContentAlignment="Center">
+                    <ComboBoxItem Content="Default" />
+                    <ComboBoxItem Content="Continuous" />
+                </ComboBox>
+            </StackPanel>
+            <CheckBox x:Name="DeleteKeyCheck" Content="Delete key removes" Margin="0,0,16,0" IsCheckedChanged="OnDeleteKeyChanged" />
             <TextBlock VerticalAlignment="Center" Opacity="0.7"
-                       Text="Drag a header onto the group-by area to group; chips reorder, drag out to remove, click to sort; click a group header to select its rows. Click a header to sort; the ▼ button filters by values; the filter row parses &gt; 30, a OR b, NOT x, NULL — and a department's title filters on its id (= Engineering); arrows, Tab, PgUp/PgDn navigate; Space toggles selection. With editing on: F2 or typing edits the current cell, Enter commits, Escape restores, Tab walks the editable cells, a click on the current cell edits it." />
+                       Text="Drag a header onto the group-by area to group; chips reorder, drag out to remove, click to sort; click a group header to select its rows. Click a header to sort; the ▼ button filters by values; the filter row parses &gt; 30, a OR b, NOT x, NULL — and a department's title filters on its id (= Engineering); arrows, Tab, PgUp/PgDn navigate; Space toggles selection. With editing on: F2 or typing edits the current cell, Enter commits, Escape restores, Tab walks the editable cells, a click on the current cell edits it; Enter commits and walks on to the next editable cell (past the last one, into the next record's first). With adding on: edit the ★ row to create an employee — Enter commits, Escape discards, an untouched row is thrown away; Continuous restarts a fresh row on Tab/Enter." />
         </WrapPanel>
 
         <Border Grid.Row="1"

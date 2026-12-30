@@ -245,6 +245,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     private bool _rubberBanding;
     private Point _lastPointer;
     private DispatcherTimer? _autoScrollTimer;   // null = off; -1 rows/tick = up, +1 = down
+    private (int Row, int Column)? _insertionPress;   // a press on the insertion row: currency on release, never selection
 
     // ---- Selection gestures ------------------------------------------------------------------
 
@@ -263,8 +264,21 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         }
 
         // Group rows own their gestures (toggle, body-click selection); the item gestures
-        // operate in item-index space, so a group row press is not a selection press.
+        // operate in item-index space, so a group row press is not a selection press. The
+        // insertion row takes a cell press for currency (routed on release), never selection.
         var itemIndex = RowProvider.GetItemIndex(visual.Row);
+        if (RowProvider.GetRowKind(visual.Row) == RowKind.InsertionRow)
+        {
+            if (visual.Column >= 0)
+            {
+                _insertionPress = visual;
+                e.Pointer.Capture(this);
+                e.Handled = true;
+            }
+
+            return;
+        }
+
         if (RowProvider.GetRowKind(visual.Row) != RowKind.Item || itemIndex is not { } itemRow)
         {
             return;
@@ -332,6 +346,20 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
     private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        if (_insertionPress is { } pressed)
+        {
+            _insertionPress = null;
+            e.Pointer.Capture(null);
+            // A click on the insertion row moves the grid's currency to it (the release column,
+            // so a slight horizontal adjustment stays), but touches no selection.
+            if (HitTest(e.GetPosition(this)) is { } released && released.Row == pressed.Row)
+            {
+                Navigated?.Invoke(pressed.Row, released.Column >= 0 ? released.Column : pressed.Column);
+            }
+
+            return;
+        }
+
         if (_pressAnchor is not { } anchor)
         {
             return;
@@ -471,6 +499,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     private void OnPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
     {
         _pressAnchor = null;
+        _insertionPress = null;
         _rubberBanding = false;
         StopAutoScroll();
     }
@@ -860,7 +889,30 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
         foreach (var index in plan.Realize)
         {
-            if (provider.GetRowKind(index) == RowKind.Item)
+            if (provider.GetRowKind(index) == RowKind.InsertionRow)
+            {
+                // The insertion row: a blank, item-less RowContainer. Its cells come out of the
+                // pool Reset (or fresh), so there is nothing to bind — the chrome (:insertion,
+                // the selector star) is the container's own.
+                if (!_pool.TryPop(out var container))
+                {
+                    container = new RowContainer();
+                    HookRowPointer(container);
+                }
+
+                container.Index = index;
+                container.ItemIndex = -1;
+                container.SelectorWidth = RowSelectorWidth;
+                container.Item = null;
+                container.IsInsertionRow = true;
+                container.UpdateCells(slots, _visibleIndexes, _fixedCount, _fixedWidth, Offset.X, _cellPools);
+
+                _containers[index] = container;
+                Children.Add(container);
+                container.InvalidateMeasure();
+                container.Measure(new Size(_columnsWidth, rowHeight));
+            }
+            else if (provider.GetRowKind(index) == RowKind.Item)
             {
                 if (!_pool.TryPop(out var container))
                 {
@@ -904,11 +956,28 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         {
             if (_containers.TryGetValue(index, out var container))
             {
-                var changed = container.UpdateCells(slots, _visibleIndexes, _fixedCount, _fixedWidth, Offset.X, _cellPools);
+                // A row's kind can change under its index: the ghost becomes the pending item's
+                // row when the insertion edit begins (AddNew lands the item in the same visual
+                // slot) and flips back when it ends. Rebuild the cells from scratch — fresh
+                // cells are blank, and an item row is (re)bound below.
+                var isInsertion = provider.GetRowKind(index) == RowKind.InsertionRow;
+                var flipped = container.IsInsertionRow != isInsertion;
+                if (flipped)
+                {
+                    container.IsInsertionRow = isInsertion;
+                    container.Item = isInsertion ? null : provider.GetItem(index);
+                    container.ItemIndex = isInsertion ? -1 : provider.GetItemIndex(index) ?? -1;
+                    container.ReleaseCells(_cellPools);
+                }
+
+                var changed = container.UpdateCells(slots, _visibleIndexes, _fixedCount, _fixedWidth, Offset.X, _cellPools) || flipped;
                 if (changed)
                 {
-                    container.ItemIndex = provider.GetItemIndex(index) ?? -1;
-                    provider.BindItemRow(container, index);
+                    if (!isInsertion)
+                    {
+                        container.ItemIndex = provider.GetItemIndex(index) ?? -1;
+                        provider.BindItemRow(container, index);
+                    }
                 }
 
                 if (changed || slotsChanged)
@@ -987,6 +1056,8 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         container.ItemIndex = -1;
         container.IsSelected = false;
         container.IsCurrent = false;
+        container.IsEditing = false;   // RefreshCellStates re-stamps item rows; a null-item row would keep a stale :editing
+        container.IsInsertionRow = false;
     }
 
     private void OnEffectiveViewportChanged(object? sender, EffectiveViewportChangedEventArgs e)

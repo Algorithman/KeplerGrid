@@ -90,12 +90,45 @@ public class ItemPropertyTests
     }
 
     [Fact]
-    public void OverrideReadOnlyForInsertion_lets_a_read_only_property_be_set_on_new_items()
+    public void OverrideReadOnlyForInsertion_reopens_a_read_only_property_that_has_a_setter()
     {
-        var prop = ItemProperty.Bound(typeof(Product), "Computed") with { OverrideReadOnlyForInsertion = true };
+        var prop = ItemProperty.Bound(typeof(Product), "Name") with
+        {
+            IsReadOnlyOverride = true,
+            OverrideReadOnlyForInsertion = true,
+        };
 
         Assert.True(prop.IsReadOnlyDuringEdit);
         Assert.False(prop.IsReadOnlyDuringInsertion);
+        Assert.True(prop.CanWrite(forInsertion: true));
+        Assert.False(prop.CanWrite(forInsertion: false));
+    }
+
+    [Fact]
+    public void The_insertion_write_path_goes_through_an_overridden_read_only_property()
+    {
+        var prop = ItemProperty.Bound(typeof(Product), "Name") with
+        {
+            IsReadOnlyOverride = true,
+            OverrideReadOnlyForInsertion = true,
+        };
+        var product = new Product { Name = "before" };
+
+        prop.SetValue(product, "after", forInsertion: true);
+
+        Assert.Equal("after", product.Name);
+        Assert.Throws<InvalidOperationException>(() => prop.SetValue(product, "again"));   // the edit context stays closed
+    }
+
+    [Fact]
+    public void A_setter_less_property_stays_read_only_for_insertion_despite_the_override()
+    {
+        // There is no setter to write through, so the override cannot make it editable.
+        var prop = ItemProperty.Bound(typeof(Product), "Computed") with { OverrideReadOnlyForInsertion = true };
+
+        Assert.True(prop.IsReadOnlyDuringEdit);
+        Assert.True(prop.IsReadOnlyDuringInsertion);
+        Assert.False(prop.CanWrite(forInsertion: true));
     }
 
     [Fact]

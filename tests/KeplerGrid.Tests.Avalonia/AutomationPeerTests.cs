@@ -68,6 +68,18 @@ public class AutomationPeerTests
     }
 
     [AvaloniaFact]
+    public void The_insertion_row_peer_names_it_for_screen_readers()
+    {
+        var grid = GridWithColumns(new Column { FieldName = "Name", Width = new GridLength(150) });
+        grid.ShowInsertionRow = true;
+        grid.ItemsSource = People(2);
+        Host(grid);
+        var ghost = grid.Rows!.RealizedRows.Single(r => r.IsInsertionRow);
+
+        Assert.Equal("New item row", new RowContainerAutomationPeer(ghost).GetName());
+    }
+
+    [AvaloniaFact]
     public void A_read_only_cell_peer_refuses_writes()
     {
         var grid = GridWithColumns(new Column { FieldName = "Name", Width = new GridLength(150), ReadOnly = true });

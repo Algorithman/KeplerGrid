@@ -48,6 +48,10 @@ public class Column : AvaloniaObject
     public static readonly StyledProperty<bool> ReadOnlyProperty =
         AvaloniaProperty.Register<Column, bool>(nameof(ReadOnly));
 
+    /// <summary>Whether the column's <see cref="ReadOnly"/> gate is lifted on the insertion row, so new items can fill it while existing rows cannot edit it.</summary>
+    public static readonly StyledProperty<bool> OverrideReadOnlyForInsertionProperty =
+        AvaloniaProperty.Register<Column, bool>(nameof(OverrideReadOnlyForInsertion));
+
     /// <summary>The editor the column's cells edit with: a template plus the inputs that activate it. <see langword="null"/> falls back to the default editor for the property's data type.</summary>
     public static readonly StyledProperty<CellEditor?> CellEditorProperty =
         AvaloniaProperty.Register<Column, CellEditor?>(nameof(CellEditor));
@@ -148,6 +152,17 @@ public class Column : AvaloniaObject
     {
         get => GetValue(ReadOnlyProperty);
         set => SetValue(ReadOnlyProperty, value);
+    }
+
+    /// <summary>
+    /// Whether this column's <see cref="ReadOnly"/> gate is lifted on the insertion row: a new
+    /// item can fill the column while existing rows cannot edit it. The grid's own
+    /// <c>ReadOnly</c>, the row read-only path and the item property's settability still apply.
+    /// </summary>
+    public bool OverrideReadOnlyForInsertion
+    {
+        get => GetValue(OverrideReadOnlyForInsertionProperty);
+        set => SetValue(OverrideReadOnlyForInsertionProperty, value);
     }
 
     /// <summary>

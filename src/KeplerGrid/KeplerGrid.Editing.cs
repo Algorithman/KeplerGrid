@@ -92,6 +92,14 @@ public partial class KeplerGrid
     /// <summary>Raised after an edited row's edit was cancelled (values restored) or abandoned (the item left the view).</summary>
     public event EventHandler<RowEditEventArgs>? RowEditCanceled;
 
+    /// <summary>
+    /// Raised once per insertion, right after the pending new item was created and its row edit
+    /// began: seed defaults by writing <see cref="InitializingInsertionRowEventArgs.Item"/>
+    /// directly. Handler-written values are defaults, not user input — leaving an insertion the
+    /// user never touched discards it, so defaults alone never add an item.
+    /// </summary>
+    public event EventHandler<InitializingInsertionRowEventArgs>? InitializingInsertionRow;
+
     /// <summary>The edit of one row: the item, the values staged per property, and the active cell.</summary>
     private sealed class RowEditState
     {
@@ -102,11 +110,21 @@ public partial class KeplerGrid
         /// <summary>Edited values not yet pushed into the item, by property.</summary>
         public Dictionary<ItemProperty, object?> Staged { get; } = new();
 
+        /// <summary>
+        /// The properties the user actually edited — typed input, a replayed gesture, a
+        /// programmatic write. Defaults from the insertion initialization do not count: an
+        /// insertion whose set stays empty is discarded when the user leaves it.
+        /// </summary>
+        public HashSet<ItemProperty> UserTouched { get; } = new();
+
         /// <summary>The active cell: its row's view index and its column.</summary>
         public (int Row, Column Column)? EditingCell { get; set; }
     }
 
     private RowEditState? _editState;
+
+    /// <summary>Whether the edited row is the view's pending new item — the insertion row's live edit.</summary>
+    private bool IsInsertionEdit => _editState is { } state && _view.IsAddingNew && ReferenceEquals(state.Item, _view.CurrentAddItem);
 
     /// <summary>Set while an edit operation runs: re-entrant calls (from handlers, from the view's own events) are ignored.</summary>
     private bool _inEditOperation;
@@ -114,8 +132,14 @@ public partial class KeplerGrid
     /// <summary>The view's refresh deferral held while values are pushed (sorted, filtered or grouped views only).</summary>
     private IDisposable? _editDeferral;
 
-    /// <summary>A cell whose edit began before it was realized (the currency just moved to a row still scrolling into view).</summary>
-    private (int Row, int Column)? _pendingBeginEdit;
+    /// <summary>
+    /// A cell whose edit began before it was realized (the currency just moved to a row still
+    /// scrolling into view), by item identity: a refresh that repositions the item between the
+    /// schedule and the realization re-resolves its row, so the begin cannot land on whatever
+    /// took its index. The activating input waits with it and replays once the editor exists.
+    /// </summary>
+    private (object Item, int Column)? _pendingBeginEdit;
+    private Action<Control?>? _pendingReplay;
 
     private PropertyAccessor? _rowReadOnlyAccessor;
 
@@ -198,8 +222,11 @@ public partial class KeplerGrid
             return false;
         }
 
-        // The pending new item edits through the insertion row (T2-2); an explicit begin is refused.
-        if (_view.IsAddingNew && ReferenceEquals(_view[row], _view.CurrentAddItem))
+        // The pending new item edits through the insertion transaction (AddNew/CommitNew —
+        // EditItem would commit it): a begin is allowed only onto it while its edit is the one
+        // in progress, or to adopt it when none is.
+        if (_view.IsAddingNew && ReferenceEquals(_view[row], _view.CurrentAddItem)
+            && _editState is not null && !ReferenceEquals(_editState.Item, _view.CurrentAddItem))
         {
             return false;
         }
@@ -214,6 +241,13 @@ public partial class KeplerGrid
     /// </summary>
     public bool BeginEdit()
     {
+        if (_currentInsertionRow)
+        {
+            // The insertion row is current: begin the insertion instead of the row the real
+            // currency still sits on.
+            return BeginInsertionEdit(CurrentColumnIndex);
+        }
+
         if (_currentIndex < 0)
         {
             return false;
@@ -309,7 +343,11 @@ public partial class KeplerGrid
             EndCellEdit(commit: false);
             try
             {
-                if (_view.IsEditingItem)
+                if (_view.IsAddingNew && ReferenceEquals(item, _view.CurrentAddItem))
+                {
+                    _view.CancelNew();   // the pending item is rolled back, not restored
+                }
+                else if (_view.IsEditingItem)
                 {
                     _view.CancelEdit();
                 }
@@ -347,15 +385,16 @@ public partial class KeplerGrid
 
         var item = _view[row];
         var target = Columns[column];
-        return IsCellReadOnlyCore(target, item, ResolveCellEditor(target, item));
+        var forInsertion = _view.IsAddingNew && ReferenceEquals(item, _view.CurrentAddItem);
+        return IsCellReadOnlyCore(target, item, ResolveCellEditor(target, item), forInsertion);
     }
 
-    private bool IsCellReadOnlyCore(Column column, object? item, CellEditor? editor) =>
+    private bool IsCellReadOnlyCore(Column column, object? item, CellEditor? editor, bool forInsertion = false) =>
         ReadOnly
-        || column.ReadOnly
-        || !_view.CanEditItems
+        || (!forInsertion || !column.OverrideReadOnlyForInsertion) && column.ReadOnly
+        || (forInsertion ? !_view.CanAddNewItems : !_view.CanEditItems)
         || column.ItemProperty is not { } property
-        || !property.CanWrite(forInsertion: false)
+        || !property.CanWrite(forInsertion)
         || IsRowReadOnly(item)
         || editor?.EditTemplate is null;
 
@@ -382,6 +421,7 @@ public partial class KeplerGrid
             try
             {
                 state.Staged[property] = value;
+                state.UserTouched.Add(property);
                 if (UpdateSourceTrigger == EditUpdateSourceTrigger.CellContentChanged && !PushStaged(state, property))
                 {
                     return false;
@@ -398,6 +438,13 @@ public partial class KeplerGrid
             }
 
             return true;
+        }
+
+        if (_view.IsAddingNew && ReferenceEquals(item, _view.CurrentAddItem))
+        {
+            // The pending item writes only through the insertion edit's staged buffer — the
+            // one-shot transaction below calls EditItem, which would commit the pending item.
+            return false;
         }
 
         _inEditOperation = true;
@@ -522,6 +569,7 @@ public partial class KeplerGrid
                 return false;
             }
 
+            var isInsertion = _view.IsAddingNew && ReferenceEquals(item, _view.CurrentAddItem);
             if (_editState is null || !ReferenceEquals(_editState.Item, item))
             {
                 if (_editState is not null && !EndEditCore())
@@ -536,13 +584,24 @@ public partial class KeplerGrid
                     return false;
                 }
 
-                if (!_view.EditItem(item))
+                if (isInsertion)
+                {
+                    // The insertion row: the view's new-item transaction is already open —
+                    // EditItem would commit the pending item on the spot. The edit rides it.
+                }
+                else if (!_view.EditItem(item))
                 {
                     return false;   // the view's BeginningEdit refused
                 }
 
                 _editState = new RowEditState(item);
                 _rowsPresenter?.Pin(item, _provider?.GetVisualRow(row));
+                if (isInsertion)
+                {
+                    // Defaults written here are not user input: an untouched insertion discards.
+                    InitializingInsertionRow?.Invoke(this, new InitializingInsertionRowEventArgs(item, row));
+                }
+
                 RowEditBegun?.Invoke(this, rowArgs);
             }
             else
@@ -553,8 +612,10 @@ public partial class KeplerGrid
             var state = _editState;
             if (CellFor(row, columnIndex) is not { } cell)
             {
-                // Not realized yet: begin once the row scrolls into view.
-                _pendingBeginEdit = (row, columnIndex);
+                // Not realized yet: begin once the row scrolls into view — the activating
+                // input waits with it.
+                _pendingBeginEdit = (item, columnIndex);
+                _pendingReplay = replay;
                 BringCellIntoView(row, columnIndex);
                 return true;
             }
@@ -583,6 +644,7 @@ public partial class KeplerGrid
             if (preserve || !object.Equals(cell.EditValue, initial))
             {
                 state.Staged[property] = cell.EditValue;
+                state.UserTouched.Add(property);
                 if (UpdateSourceTrigger == EditUpdateSourceTrigger.CellContentChanged)
                 {
                     PushStaged(state, property);
@@ -606,9 +668,11 @@ public partial class KeplerGrid
         if (_pendingBeginEdit is { } pending)
         {
             _pendingBeginEdit = null;
-            if (!_inEditOperation && CanEditCell(pending.Row, pending.Column))
+            var replay = _pendingReplay;
+            _pendingReplay = null;
+            if (!_inEditOperation && _view.IndexOf(pending.Item) is { } row && CanEditCell(row, pending.Column))
             {
-                BeginEditCore(pending.Row, Columns[pending.Column], selectAll: false, preserve: false, null, replay: null);
+                BeginEditCore(row, Columns[pending.Column], selectAll: false, preserve: false, null, replay);
             }
         }
 
@@ -732,6 +796,39 @@ public partial class KeplerGrid
             return true;
         }
 
+        // No editable column left this way. In Continuous mode the insertion wraps: a touched
+        // row commits on the wrap and a fresh insertion begins at the wrap column; an untouched
+        // one cycles the same pending item around — nothing to commit. Default falls through:
+        // the row ends and the neighbour (the ghost row again, past the committed row) continues.
+        if (IsInsertionEdit && InsertionMode == InsertionMode.Continuous && _editState is { } pending)
+        {
+            var wrap = NextEditableColumn(row, backwards ? Columns.Count : -1, backwards);
+            if (wrap < 0)
+            {
+                return true;   // nothing editable to cycle to
+            }
+
+            if (pending.UserTouched.Count == 0)
+            {
+                if (!MoveCurrent(row, wrap, SelectionReason.Keyboard) || !IsEditingRow)
+                {
+                    return true;
+                }
+
+                ReplaceSelectionAt(row, wrap);
+                BeginEditInternal(row, wrap, selectAll: false, preserve: false, null, replay: null);
+                return true;
+            }
+
+            if (!EndEdit())
+            {
+                return true;   // the commit was refused: the editor stays
+            }
+
+            BeginInsertionEdit(wrap);
+            return true;
+        }
+
         // No editable column left this way: commit and carry on in the neighbouring row — if
         // there is one (at the first or last row the move clamps in place and the edit just ends).
         var before = _currentIndex;
@@ -847,9 +944,30 @@ public partial class KeplerGrid
         var item = state.Item;
         var hadFocus = IsKeyboardFocusWithin;
         var rowArgs = new RowEditEventArgs(item, _view.IndexOf(item));
+        var isInsertion = _view.IsAddingNew && ReferenceEquals(item, _view.CurrentAddItem);
         _inEditOperation = true;
         try
         {
+            // The empty commit is discarded: the user never touched the insertion, and defaults
+            // written by InitializingInsertionRow (or InitializingNewItem) do not count. The
+            // pending item is rolled back like a cancel — nothing is being committed, so the
+            // ending gates and pushes are skipped entirely.
+            if (isInsertion && state.UserTouched.Count == 0)
+            {
+                EndCellEdit(commit: false);
+                _view.CancelNew();
+                DisposeEditDeferral();
+                ClearEditState();
+                RowEditCanceled?.Invoke(this, rowArgs);
+                RebindRow(item);
+                if (hadFocus)
+                {
+                    Focus();
+                }
+
+                return true;
+            }
+
             RowEditEnding?.Invoke(this, rowArgs);
             if (rowArgs.Cancel)
             {
@@ -891,7 +1009,20 @@ public partial class KeplerGrid
                 }
             }
 
-            if (_view.IsEditingItem)
+            if (isInsertion)
+            {
+                // The commit must run while the deferral is still open: disposing first would
+                // refresh, and the refresh would cancel the still-pending item.
+                try
+                {
+                    _view.CommitNew();
+                }
+                catch (InvalidOperationException)
+                {
+                    return false;   // a CommittingNewItem handler refused: the item stays pending
+                }
+            }
+            else if (_view.IsEditingItem)
             {
                 try
                 {
@@ -974,6 +1105,7 @@ public partial class KeplerGrid
             }
 
             state.Staged[property] = cell.EditValue;
+            state.UserTouched.Add(property);
             if (UpdateSourceTrigger == EditUpdateSourceTrigger.CellContentChanged)
             {
                 PushStaged(state, property);
@@ -1047,7 +1179,8 @@ public partial class KeplerGrid
         EnsureEditDeferral();
         try
         {
-            property.SetValue(state.Item, value);
+            var forInsertion = _view.IsAddingNew && ReferenceEquals(state.Item, _view.CurrentAddItem);
+            property.SetValue(state.Item, value, forInsertion);   // an insertion may write an OverrideReadOnlyForInsertion property
             state.Staged.Remove(property);
             return true;
         }
@@ -1114,6 +1247,7 @@ public partial class KeplerGrid
 
         _editState = null;
         _pendingBeginEdit = null;
+        _pendingReplay = null;
         _rowsPresenter?.Unpin();
         RefreshCellStates();
     }
@@ -1163,13 +1297,23 @@ public partial class KeplerGrid
     {
         view.EditCommitted += OnViewEditCommitted;
         view.EditCanceled += OnViewEditCanceled;
+        view.NewItemCommitted += OnViewNewItemCommitted;
+        view.NewItemCanceled += OnViewNewItemCanceled;
     }
 
     private void UnhookEditNotifications(DataGridCollectionView view)
     {
         view.EditCommitted -= OnViewEditCommitted;
         view.EditCanceled -= OnViewEditCanceled;
+        view.NewItemCommitted -= OnViewNewItemCommitted;
+        view.NewItemCanceled -= OnViewNewItemCanceled;
     }
+
+    /// <summary>A pending item was committed (the grid's own commit raised this too): the ghost row returns to its slot.</summary>
+    private void OnViewNewItemCommitted(object? sender, NewItemCommittedEventArgs e) => UpdateInsertionRowAvailability();
+
+    /// <summary>A pending item was discarded (refresh, removal, or the view directly): the ghost row returns to its slot.</summary>
+    private void OnViewNewItemCanceled(object? sender, EditCommittedEventArgs e) => UpdateInsertionRowAvailability();
 
     // ---- Cell states ----------------------------------------------------------------------------
 
@@ -1201,6 +1345,7 @@ public partial class KeplerGrid
 
                 var viewIndex = row.ItemIndex;
                 var isEditingRow = state is not null && ReferenceEquals(state.Item, item);
+                var forInsertion = _view.IsAddingNew && ReferenceEquals(item, _view.CurrentAddItem);
                 row.IsEditing = isEditingRow;
 
                 foreach (var cell in row.Cells)
@@ -1212,7 +1357,7 @@ public partial class KeplerGrid
 
                     var editor = column.ItemProperty is null ? null : ResolveCellEditor(column, item);
                     cell.EditorTemplate = editor?.EditTemplate;
-                    cell.IsReadOnly = IsCellReadOnlyCore(column, item, editor);
+                    cell.IsReadOnly = IsCellReadOnlyCore(column, item, editor, forInsertion);
 
                     if (cell.IsEditing)
                     {
@@ -1392,7 +1537,7 @@ public partial class KeplerGrid
         switch (e.Key)
         {
             case Key.Return:   // Key.Enter is its alias
-                return CommitAndMove(up: (e.KeyModifiers & KeyModifiers.Shift) != 0);
+                return CommitAndReturn(up: (e.KeyModifiers & KeyModifiers.Shift) != 0);
 
             case Key.Up:
             case Key.Down:
@@ -1412,6 +1557,85 @@ public partial class KeplerGrid
 
             default:
                 return e.Key is Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown;
+        }
+    }
+
+    /// <summary>
+    /// Commits the edited row, then walks on like Tab: the currency moves to the next editable
+    /// cell of the row — and past its last one, to the neighbouring row's first (previous row's
+    /// last, for Shift+Return). The edit is not reopened; the cell becomes current. Landing past
+    /// the last data row is the insertion row's marker. The key is consumed either way.
+    /// </summary>
+    private bool CommitAndReturn(bool up)
+    {
+        // Continuous insertion: a touched row commits and the insertion restarts at the wrap
+        // column on a fresh pending item. An untouched row discards and falls through — nothing
+        // to restart from, and defaults alone never keep an empty row coming.
+        var restart = IsInsertionEdit
+            && InsertionMode == InsertionMode.Continuous
+            && _editState is { } state
+            && state.UserTouched.Count > 0
+            ? NextEditableColumn(_currentIndex, up ? Columns.Count : -1, up)
+            : -1;
+
+        var indexBefore = _currentIndex;
+        if (!EndEdit())
+        {
+            return true;
+        }
+
+        if (restart >= 0)
+        {
+            BeginInsertionEdit(restart);
+            return true;
+        }
+
+        if (_currentIndex < 0)
+        {
+            // The edited item left the view (a filter it no longer passes): land on what took
+            // its place, then walk on from there.
+            var landing = Math.Min(indexBefore, _view.Count - 1);
+            if (landing >= 0)
+            {
+                MoveCurrent(landing, CurrentColumnIndex, SelectionReason.Keyboard);
+            }
+        }
+
+        MoveToNextEditableCell(up);
+        return true;
+    }
+
+    /// <summary>Moves the currency to the next (or previous) editable cell — within the row, else wrapping into the neighbouring row.</summary>
+    private void MoveToNextEditableCell(bool backwards)
+    {
+        var row = _currentIndex;
+        if (row < 0)
+        {
+            return;
+        }
+
+        var next = NextEditableColumn(row, CurrentColumnIndex, backwards);
+        if (next < 0)
+        {
+            // Past the row's editable cells: the neighbouring row — when there is one. The move
+            // may land on the insertion row (past the last data row), which keeps the marker and
+            // skips the wrap: the current index stays, so there is nothing left to walk to.
+            var before = row;
+            if (!HandleNavigationKey(backwards ? Key.Up : Key.Down, KeyModifiers.None)
+                || _currentIndex < 0
+                || _currentIndex == before)
+            {
+                return;
+            }
+
+            row = _currentIndex;
+            next = NextEditableColumn(row, backwards ? Columns.Count : -1, backwards);
+        }
+
+        if (next >= 0)
+        {
+            MoveCurrent(row, next, SelectionReason.Keyboard);
+            ReplaceSelectionAt(row, next);   // the keyboard walk collapses the selection onto the landed cell, like Tab
         }
     }
 

@@ -197,7 +197,7 @@ public class RowContainer : Panel
             }
 
             field = value;
-            _selectorGlyph.IsVisible = value;
+            UpdateSelectorGlyph();
             InvalidateChrome();
         }
     }
@@ -207,6 +207,35 @@ public class RowContainer : Panel
     {
         get => GetValue(IsEditingProperty);
         set => SetValue(IsEditingProperty, value);
+    }
+
+    /// <summary>
+    /// Whether this container serves as the grid's insertion row: blank and item-less, styled
+    /// through <c>:insertion</c>, its selector pane showing the insertion glyph. The presenter
+    /// drives it; the pending new item's real row takes the flag off.
+    /// </summary>
+    public bool IsInsertionRow
+    {
+        get;
+        internal set
+        {
+            if (field == value)
+            {
+                return;
+            }
+
+            field = value;
+            PseudoClasses.Set(":insertion", value);
+            UpdateSelectorGlyph();
+            InvalidateChrome();
+        }
+    }
+
+    /// <summary>The selector pane's marker: the current arrow, or the insertion star on an idle insertion row.</summary>
+    private void UpdateSelectorGlyph()
+    {
+        _selectorGlyph.Text = IsInsertionRow && !IsEditing ? "✱" : "▶";
+        _selectorGlyph.IsVisible = IsCurrent || (IsInsertionRow && !IsEditing);
     }
 
     /// <summary>The pointer entered or left one of the row's cells — the presenter relays it so the grid re-evaluates editor display conditions.</summary>
@@ -489,6 +518,7 @@ public class RowContainer : Panel
         else if (change.Property == IsEditingProperty)
         {
             PseudoClasses.Set(":editing", change.GetNewValue<bool>());
+            UpdateSelectorGlyph();   // an editing insertion row swaps its star for the current arrow
         }
     }
 

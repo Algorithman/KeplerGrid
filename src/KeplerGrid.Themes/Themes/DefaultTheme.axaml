@@ -69,6 +69,12 @@
         <Setter Property="CurrentBorderBrush" Value="{DynamicResource KeplerGridCurrentCellBrush}" />
     </Style>
 
+    <!-- The insertion row's star in the selector pane, in the marker gray -->
+    <Style Selector="kgc|RowContainer:insertion TextBlock.kg-row-selector-glyph">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridMarkerBorderBrush}" />
+        <Setter Property="FontSize" Value="9" />
+    </Style>
+
     <!-- Headers -->
     <Style Selector="kgc|HeaderContainer">
         <Setter Property="FilterActiveForeground" Value="{DynamicResource KeplerGridAccentBrush}" />

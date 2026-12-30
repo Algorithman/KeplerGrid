@@ -40,9 +40,26 @@ public partial class MainWindow : Window
         Grid.AfterSelectionChanged += (_, _) => UpdateStatus();
         Grid.CurrentChanged += (_, _) => UpdateStatus();
         Grid.View.CollectionChanged += (_, _) => UpdateStatus();   // sort and filter changes re-render the rows
+        Grid.CellEditBegun += (_, _) => UpdateStatus();
+        Grid.RowEditEnded += (_, _) => UpdateStatus();
+        Grid.RowEditCanceled += (_, _) => UpdateStatus();
+
+        // New employees start with a key and a department: the handler writes defaults, which
+        // never count as user input — an untouched insertion row is discarded when left.
+        Grid.InitializingInsertionRow += (_, e) =>
+        {
+            if (e.Item is SampleEmployee employee)
+            {
+                employee.Id = Grid.View.AllItems.OfType<SampleEmployee>().Max(x => x.Id) + 1;
+                employee.Name = "New employee";
+                employee.DepartmentId = Departments[0].Id;
+                employee.HiredOn = DateTime.Today;
+            }
+        };
 
         // The picker starts on the classic look; the application included the default one.
         ThemeBox.SelectionChanged += OnThemeChanged;
+        InsertionModeBox.SelectionChanged += OnInsertionModeChanged;   // wired here: the XAML's SelectedIndex fires before Grid exists
         ApplyPickerTheme();
         UpdateStatus();
     }
@@ -148,14 +165,15 @@ public partial class MainWindow : Window
         var filter = Grid.View.IsFiltered
             ? $" · filter: {Grid.View.Count:N0} of {Grid.View.AllItems.Count:N0} rows"
             : "";
+        var inserting = Grid.IsInserting ? " · inserting — Enter commits, Escape discards" : "";
         if (Grid.SelectionUnit == SelectionUnit.Cell)
         {
             var cells = Grid.SelectedCellRanges.Sum(r => r.Rows.Count * r.Columns.Count);
-            Status.Text = $"{cells:N0} cells selected ({Grid.SelectedItems.Count:N0} rows involved){current}{filter}";
+            Status.Text = $"{cells:N0} cells selected ({Grid.SelectedItems.Count:N0} rows involved){current}{filter}{inserting}";
         }
         else
         {
-            Status.Text = $"{Grid.SelectedItems.Count:N0} rows selected{current}{filter}";
+            Status.Text = $"{Grid.SelectedItems.Count:N0} rows selected{current}{filter}{inserting}";
         }
     }
 
@@ -261,6 +279,11 @@ public partial class MainWindow : Window
         var on = EditingCheck.IsChecked == true;
         Grid.ReadOnly = !on;
         Grid.NavigationBehavior = on ? NavigationBehavior.RowOrCell : NavigationBehavior.RowOnly;
+        if (!on)
+        {
+            AddingCheck.IsChecked = false;   // a read-only grid has no insertion row either
+        }
+
         UpdateStatus();
     }
 
@@ -268,6 +291,32 @@ public partial class MainWindow : Window
         Grid.EditTriggers = EditOnClickCheck.IsChecked == true
             ? EditTriggers.BeginEditCommand | EditTriggers.SingleClick | EditTriggers.ActivationGesture
             : EditTriggers.BeginEditCommand | EditTriggers.ClickOnCurrentCell | EditTriggers.ActivationGesture;
+
+    // ---- Adding ---------------------------------------------------------------------------------
+    //
+    // The insertion row: edit its cells to create an employee (the event above seeds the key and
+    // the department). Enter commits, Escape discards, leaving an untouched row throws it away;
+    // Continuous cycles Tab within the row and restarts a fresh one on the wrap for back-to-back
+    // entry. The Delete key (opt-in) removes the selected rows.
+
+    private void OnAllowAddingChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (AddingCheck.IsChecked == true && EditingCheck.IsChecked != true)
+        {
+            // Adding implies editing: the ghost row needs a writable grid. The editing handler
+            // runs synchronously on this assignment and opens the grid before the line below.
+            EditingCheck.IsChecked = true;
+        }
+
+        Grid.ShowInsertionRow = AddingCheck.IsChecked == true;
+        InsertionModeBox.IsEnabled = Grid.ShowInsertionRow;
+    }
+
+    private void OnInsertionModeChanged(object? sender, Avalonia.Controls.SelectionChangedEventArgs e) =>
+        Grid.InsertionMode = InsertionModeBox.SelectedIndex == 1 ? InsertionMode.Continuous : InsertionMode.Default;
+
+    private void OnDeleteKeyChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        Grid.IsDeleteCommandEnabled = DeleteKeyCheck.IsChecked == true;
 }
 
 /// <summary>The demo's sample row: a mix of shapes so sorting shows typed comparisons. Notifies, so the grid sees edits.</summary>

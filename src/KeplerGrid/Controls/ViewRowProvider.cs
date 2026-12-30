@@ -30,6 +30,19 @@ public sealed class ViewRowProvider : IRowProvider
     public ViewRowProvider(DataGridCollectionView view) => _view = view;
 
     /// <summary>
+    /// Whether the provider synthesizes the grid's insertion row past the data. The grid
+    /// maintains it: shown while its <c>ShowInsertionRow</c> is on and the view has no pending
+    /// new item — during an insertion the pending item itself is the row in that slot.
+    /// </summary>
+    public bool GhostRowVisible { get; set; }
+
+    /// <summary>Whether the insertion row is currently part of the walk.</summary>
+    public bool HasGhostRow => GhostRowVisible && !_view.IsAddingNew;
+
+    /// <summary>The visual row of the insertion row, or <see langword="null"/> when it is not shown.</summary>
+    public int? InsertionRowIndex => HasGhostRow ? Count - 1 : null;
+
+    /// <summary>
     /// Installs the flattened walk to serve (a footerless list of the view's
     /// <see cref="DataGridCollectionView.GetVisibleRows"/>); <see langword="null"/> reverts to
     /// the ungrouped identity mapping.
@@ -51,14 +64,21 @@ public sealed class ViewRowProvider : IRowProvider
         }
     }
 
-    public int Count => _flatRows?.Count ?? _view.Count;
+    public int Count => (_flatRows?.Count ?? _view.Count) + (HasGhostRow ? 1 : 0);
 
-    public object? GetItem(int index) => _flatRows is null ? _view[index] : _flatRows[index].Item;
+    public object? GetItem(int index) => IsGhostRow(index) ? null
+        : _flatRows is null ? _view[index] : _flatRows[index].Item;
 
-    public RowKind GetRowKind(int index) => _flatRows is null ? RowKind.Item : _flatRows[index].Kind;
+    public RowKind GetRowKind(int index) => IsGhostRow(index) ? RowKind.InsertionRow
+        : _flatRows is null ? RowKind.Item : _flatRows[index].Kind;
 
     public int? GetItemIndex(int index)
     {
+        if (IsGhostRow(index))
+        {
+            return null;   // the insertion row has no view item behind it
+        }
+
         if (_flatRows is null)
         {
             return index >= 0 && index < _view.Count ? index : null;
@@ -88,6 +108,8 @@ public sealed class ViewRowProvider : IRowProvider
 
         return _visualByItem.TryGetValue(_view[viewIndex], out var visual) ? visual : null;
     }
+
+    private bool IsGhostRow(int index) => HasGhostRow && index == Count - 1;
 
     public void BindItemRow(RowContainer container, int index)
     {

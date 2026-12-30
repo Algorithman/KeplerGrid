@@ -38,6 +38,19 @@ public class FilterRowPresenter : ColumnLayoutPanel
     public static readonly StyledProperty<double> FilterRowHeightProperty =
         AvaloniaProperty.Register<FilterRowPresenter, double>(nameof(FilterRowHeight), defaultValue: 26);
 
+    /// <summary>The grid lines, inherited from the grid; the row paints a right line per cell.</summary>
+    public static readonly StyledProperty<IBrush?> GridLinesBrushProperty = KeplerGrid.GridLinesBrushProperty.AddOwner<FilterRowPresenter>();
+
+    /// <summary>The grid lines, inherited from the grid.</summary>
+    public IBrush? GridLinesBrush
+    {
+        get => GetValue(GridLinesBrushProperty);
+        set => SetValue(GridLinesBrushProperty, value);
+    }
+
+    /// <summary>Paints the row's cell lines over the cells.</summary>
+    private readonly ChromeLayer _lines;
+
     private IReadOnlyList<ColumnSlot> _slots = EmptySlots;
     private int _fixedCount;
     private double _fixedWidth;
@@ -53,12 +66,37 @@ public class FilterRowPresenter : ColumnLayoutPanel
     {
         _fixedCells.ClipToBounds = true;
         _scrollCells.ClipToBounds = true;
+        _lines = new ChromeLayer(PaintLines);
 
         Children.Add(_fixedCells);
         Children.Add(_scrollCells);
+        Children.Add(_lines);
         Children.Add(_clearAll);
 
         _clearAll.Click += (_, _) => ClearAll();
+    }
+
+    /// <summary>Paints a right line per realized filter cell, like the rows below it.</summary>
+    private void PaintLines(DrawingContext context)
+    {
+        if (GridLinesBrush is not { } lines || Bounds.Height <= 0)
+        {
+            return;
+        }
+
+        foreach (var cell in _fixedCells.Children.OfType<FilterCell>())
+        {
+            GridChrome.PaintVerticalLine(context, lines, cell.RegionX + cell.RegionWidth - 1, Bounds.Height);
+        }
+
+        foreach (var cell in _scrollCells.Children.OfType<FilterCell>())
+        {
+            var x = _fixedWidth + cell.RegionX + cell.RegionWidth - 1;
+            if (x >= _fixedWidth - 1 && x < Bounds.Width)
+            {
+                GridChrome.PaintVerticalLine(context, lines, x, Bounds.Height);
+            }
+        }
     }
 
     /// <summary>A region of the row that arranges its cells at their region positions.</summary>
@@ -143,6 +181,7 @@ public class FilterRowPresenter : ColumnLayoutPanel
         Background = Brushes.Transparent,
         IsVisible = false,
         ZIndex = int.MaxValue,
+        Classes = { "kg-clear", "kg-filter-clear-all" },
     };
 
     /// <summary><see langword="true"/> when any column's filter text is set.</summary>
@@ -155,6 +194,10 @@ public class FilterRowPresenter : ColumnLayoutPanel
         if (change.Property == FilterRowHeightProperty || change.Property == OffsetProperty)
         {
             InvalidateMeasure();
+        }
+        else if (change.Property == GridLinesBrushProperty)
+        {
+            _lines.InvalidateVisual();
         }
         else if (change.Property == ApplyFilterDelayProperty)
         {
@@ -193,6 +236,8 @@ public class FilterRowPresenter : ColumnLayoutPanel
 
         _fixedCells.Measure(new Size(_fixedWidth, rowHeight));
         _scrollCells.Measure(new Size(_columnsWidth, rowHeight));
+        _lines.Measure(default);
+        _lines.InvalidateVisual();   // the cell lines follow the cells
         _clearAll.Measure(new Size(20, rowHeight));
 
         return new Size(_columnsWidth, rowHeight);
@@ -202,6 +247,7 @@ public class FilterRowPresenter : ColumnLayoutPanel
     {
         _fixedCells.Arrange(new Rect(0, 0, _fixedWidth, finalSize.Height));
         _scrollCells.Arrange(new Rect(_fixedWidth, 0, Math.Max(0, finalSize.Width - _fixedWidth), finalSize.Height));
+        _lines.Arrange(new Rect(finalSize));
 
         if (_clearAll.IsVisible)
         {

@@ -30,20 +30,82 @@ public class GroupByPanel : Panel
 
     private const double ChipHeight = 22;
 
-    private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 2, 2, 0) };
+    /// <summary>A level chip's backdrop. Themeable.</summary>
+    public static readonly StyledProperty<IBrush?> ChipBackgroundProperty =
+        AvaloniaProperty.Register<GroupByPanel, IBrush?>(nameof(ChipBackground), defaultValue: new SolidColorBrush(Color.FromRgb(0xDD, 0xDD, 0xDD)));
+
+    /// <summary>A level chip's border brush; <see langword="null"/> for none. Themeable.</summary>
+    public static readonly StyledProperty<IBrush?> ChipBorderBrushProperty =
+        AvaloniaProperty.Register<GroupByPanel, IBrush?>(nameof(ChipBorderBrush));
+
+    /// <summary>A level chip's border thickness. Themeable.</summary>
+    public static readonly StyledProperty<Thickness> ChipBorderThicknessProperty =
+        AvaloniaProperty.Register<GroupByPanel, Thickness>(nameof(ChipBorderThickness));
+
+    /// <summary>A level chip's corner radius. Themeable.</summary>
+    public static readonly StyledProperty<CornerRadius> ChipCornerRadiusProperty =
+        AvaloniaProperty.Register<GroupByPanel, CornerRadius>(nameof(ChipCornerRadius), defaultValue: new CornerRadius(3));
+
+    /// <summary>The chip-reorder drop mark. Themeable.</summary>
+    public static readonly StyledProperty<IBrush?> DropMarkBrushProperty =
+        AvaloniaProperty.Register<GroupByPanel, IBrush?>(nameof(DropMarkBrush), defaultValue: Brushes.Gray);
+
+    static GroupByPanel()
+    {
+        // The area's own backdrop: neutral until a theme styles it (the classic look paints it gray).
+        BackgroundProperty.OverrideDefaultValue<GroupByPanel>(Brushes.Gray);
+    }
+
+    /// <summary>A level chip's backdrop.</summary>
+    public IBrush? ChipBackground
+    {
+        get => GetValue(ChipBackgroundProperty);
+        set => SetValue(ChipBackgroundProperty, value);
+    }
+
+    /// <summary>A level chip's border brush.</summary>
+    public IBrush? ChipBorderBrush
+    {
+        get => GetValue(ChipBorderBrushProperty);
+        set => SetValue(ChipBorderBrushProperty, value);
+    }
+
+    /// <summary>A level chip's border thickness.</summary>
+    public Thickness ChipBorderThickness
+    {
+        get => GetValue(ChipBorderThicknessProperty);
+        set => SetValue(ChipBorderThicknessProperty, value);
+    }
+
+    /// <summary>A level chip's corner radius.</summary>
+    public CornerRadius ChipCornerRadius
+    {
+        get => GetValue(ChipCornerRadiusProperty);
+        set => SetValue(ChipCornerRadiusProperty, value);
+    }
+
+    /// <summary>The chip-reorder drop mark.</summary>
+    public IBrush? DropMarkBrush
+    {
+        get => GetValue(DropMarkBrushProperty);
+        set => SetValue(DropMarkBrushProperty, value);
+    }
+
+    private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 2, 2, 0), Classes = { "kg-groupby-chips" } };
     private readonly TextBlock _placeholder = new()
     {
         Text = "Drag a column header here to group",
         Opacity = 0.55,
         VerticalAlignment = VerticalAlignment.Center,
         Margin = new Thickness(8, 0, 0, 0),
+        Classes = { "kg-groupby-placeholder" },
     };
     private readonly Border _dropMark = new()
     {
         Width = DropMarkWidth,
-        Background = Brushes.Gray,   // neutral until the theme styles it (M17)
         IsVisible = false,
         IsHitTestVisible = false,
+        Classes = { "kg-groupby-dropmark" },
     };
 
     private DataGridCollectionView? _view;
@@ -57,9 +119,37 @@ public class GroupByPanel : Panel
 
     public GroupByPanel()
     {
+        _dropMark.Background = DropMarkBrush;
         Children.Add(_chips);
         Children.Add(_placeholder);
         Children.Add(_dropMark);
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+
+        if (change.Property == ChipBackgroundProperty || change.Property == ChipBorderBrushProperty
+            || change.Property == ChipBorderThicknessProperty || change.Property == ChipCornerRadiusProperty)
+        {
+            foreach (var chip in _chips.Children.OfType<Border>())
+            {
+                ApplyChipChrome(chip);
+            }
+        }
+        else if (change.Property == DropMarkBrushProperty)
+        {
+            _dropMark.Background = DropMarkBrush;
+        }
+    }
+
+    /// <summary>Applies the chip chrome to one chip.</summary>
+    private void ApplyChipChrome(Border chip)
+    {
+        chip.Background = ChipBackground;
+        chip.BorderBrush = ChipBorderBrush;
+        chip.BorderThickness = ChipBorderThickness;
+        chip.CornerRadius = ChipCornerRadius;
     }
 
     /// <summary>The view whose group levels the chips render; set by the grid.</summary>
@@ -145,6 +235,7 @@ public class GroupByPanel : Panel
             Text = TitleOf(description.PropertyName),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(6, 0, 0, 0),
+            Classes = { "kg-chip-title" },
         };
         var remove = new Button
         {
@@ -156,18 +247,18 @@ public class GroupByPanel : Panel
             Background = Brushes.Transparent,
             Focusable = false,
             VerticalAlignment = VerticalAlignment.Center,
+            Classes = { "kg-clear", "kg-chip-remove" },
         };
 
         var chip = new Border
         {
-            // Until the theme styles it (M17): a light chip on the header strip.
-            Background = new SolidColorBrush(Color.FromRgb(0xDD, 0xDD, 0xDD)),
-            CornerRadius = new CornerRadius(3),
             Margin = new Thickness(2, 2, 2, 2),
             Padding = new Thickness(2, 0, 2, 0),
             Tag = description,
             Child = new StackPanel { Orientation = Orientation.Horizontal, Children = { label, remove } },
+            Classes = { "kg-chip" },
         };
+        ApplyChipChrome(chip);
 
         remove.Click += (_, e) =>
         {

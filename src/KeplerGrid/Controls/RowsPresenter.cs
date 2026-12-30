@@ -735,22 +735,24 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
                 container.Item = provider.GetItem(index);
                 container.UpdateCells(slots, _visibleIndexes, _fixedCount, _fixedWidth, Offset.X, _cellPools);
                 provider.BindItemRow(container, index);
-                container.InvalidateMeasure();
-                container.Measure(new Size(_columnsWidth, rowHeight));
 
+                // Attach before measuring: measuring a detached control applies styling with no
+                // style parent and marks it done, so the theme would never reach the row.
                 _containers[index] = container;
                 Children.Add(container);
+                container.InvalidateMeasure();
+                container.Measure(new Size(_columnsWidth, rowHeight));
             }
             else
             {
                 var container = _groupPool.TryPop(out var pooled) ? pooled : new GroupRowContainer();
                 container.Index = index;
                 provider.BindGroupRow(container, index);
-                container.InvalidateMeasure();
-                container.Measure(new Size(_columnsWidth, rowHeight));
 
                 _groupContainers[index] = container;
                 Children.Add(container);
+                container.InvalidateMeasure();
+                container.Measure(new Size(_columnsWidth, rowHeight));
             }
         }
 

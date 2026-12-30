@@ -3,6 +3,7 @@ using Avalonia.Automation.Peers;
 using Avalonia.Controls.Presenters;
 using Avalonia.Media;
 using KeplerGrid;
+using KeplerGrid.Data;
 
 namespace KeplerGrid.Controls;
 
@@ -16,11 +17,21 @@ namespace KeplerGrid.Controls;
 /// </summary>
 public class CellContainer : ContentPresenter
 {
-    /// <summary>The selected-cell backdrop until the theme styles it (M17) — stronger than the row's, over it.</summary>
-    private static readonly IBrush SelectionBrush = new SolidColorBrush(Color.FromArgb(0x3D, 0x00, 0x6C, 0xE0));
+    /// <summary>The selected-cell backdrop (cell unit), painted under the content. Themeable.</summary>
+    public static readonly StyledProperty<IBrush?> SelectedBackgroundProperty =
+        AvaloniaProperty.Register<CellContainer, IBrush?>(nameof(SelectedBackground), defaultValue: new SolidColorBrush(Color.FromArgb(0x3D, 0x00, 0x6C, 0xE0)));
 
-    /// <summary>The current-cell frame until the theme styles it (M17).</summary>
-    private static readonly IBrush CurrentBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0x00, 0x6C, 0xE0));
+    /// <summary>The current-cell frame; <see langword="null"/> for none.</summary>
+    public static readonly StyledProperty<IBrush?> CurrentBorderBrushProperty =
+        AvaloniaProperty.Register<CellContainer, IBrush?>(nameof(CurrentBorderBrush), defaultValue: new SolidColorBrush(Color.FromArgb(0xFF, 0x00, 0x6C, 0xE0)));
+
+    static CellContainer()
+    {
+        // Hit-testable but invisible: cell presses (selection) must land on the cell. The
+        // selection backdrop and current frame are applied from the themeable brushes above,
+        // and cleared (never assigned null) so styles on Background stay in effect.
+        BackgroundProperty.OverrideDefaultValue<CellContainer>(Brushes.Transparent);
+    }
 
     /// <summary>The column this cell currently displays; <see langword="null"/> while pooled.</summary>
     public Column? Column { get; internal set; }
@@ -29,6 +40,20 @@ public class CellContainer : ContentPresenter
     internal double RegionX { get; set; }
 
     internal double RegionWidth { get; set; }
+
+    /// <summary>The selected-cell backdrop.</summary>
+    public IBrush? SelectedBackground
+    {
+        get => GetValue(SelectedBackgroundProperty);
+        set => SetValue(SelectedBackgroundProperty, value);
+    }
+
+    /// <summary>The current-cell frame brush; <see langword="null"/> for none.</summary>
+    public IBrush? CurrentBorderBrush
+    {
+        get => GetValue(CurrentBorderBrushProperty);
+        set => SetValue(CurrentBorderBrushProperty, value);
+    }
 
     /// <summary>Whether the cell is part of the grid's selection (cell unit); the presenter drives it.</summary>
     public bool IsSelected
@@ -42,11 +67,11 @@ public class CellContainer : ContentPresenter
             }
 
             field = value;
-            Background = value ? SelectionBrush : Brushes.Transparent;
+            UpdateChrome();
         }
     }
 
-    /// <summary>Whether the cell is the grid's current cell; drawn as a one-pixel frame until the theme styles it (M17).</summary>
+    /// <summary>Whether the cell is the grid's current cell; drawn as a one-pixel frame.</summary>
     public bool IsCurrent
     {
         get;
@@ -58,15 +83,32 @@ public class CellContainer : ContentPresenter
             }
 
             field = value;
-            BorderThickness = value ? new Thickness(1, 1, 1, 1) : default;
-            BorderBrush = value ? CurrentBrush : null;
+            UpdateChrome();
         }
     }
 
-    public CellContainer()
+    /// <summary>Applies the selection backdrop and current frame from the themeable brushes; clears them otherwise.</summary>
+    private void UpdateChrome()
     {
-        // Hit-testable but invisible: cell presses (selection) must land on the cell.
-        Background = Brushes.Transparent;
+        if (IsSelected && SelectedBackground is { } selected)
+        {
+            Background = selected;
+        }
+        else
+        {
+            ClearValue(BackgroundProperty);
+        }
+
+        if (IsCurrent && CurrentBorderBrush is { } frame)
+        {
+            BorderBrush = frame;
+            BorderThickness = new Thickness(1);
+        }
+        else
+        {
+            ClearValue(BorderBrushProperty);
+            ClearValue(BorderThicknessProperty);
+        }
     }
 
     /// <summary>Refreshes the cell content from <paramref name="item"/> through the column's item property.</summary>
@@ -103,6 +145,16 @@ public class CellContainer : ContentPresenter
         ContentTemplate = null;
         IsSelected = false;
         IsCurrent = false;
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+
+        if (change.Property == SelectedBackgroundProperty || change.Property == CurrentBorderBrushProperty)
+        {
+            UpdateChrome();
+        }
     }
 
     protected override AutomationPeer OnCreateAutomationPeer() => new CellContainerAutomationPeer(this);

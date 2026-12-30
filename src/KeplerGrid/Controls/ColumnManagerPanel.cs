@@ -47,11 +47,13 @@ public class ColumnManagerPanel : ColumnLayoutPanel
         {
             Background = Brushes.Transparent,
             Height = BarHeight,
+            Classes = { "kg-manager-bar" },
             Child = new TextBlock
             {
                 Text = "Columns",
                 VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
                 Margin = new Thickness(4, 0),
+                Classes = { "kg-manager-bar-text" },
             },
         };
         _bar.PointerPressed += OnBarPressed;
@@ -186,10 +188,12 @@ public class ColumnManagerPanel : ColumnLayoutPanel
     {
         Background = Brushes.Transparent,   // hit-testable: rows take clicks and drags
         Height = RowHeight,
+        Classes = { "kg-manager-row" },
         Child = new TextBlock
         {
             VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
             Margin = new Thickness(4, 0),
+            Classes = { "kg-manager-row-text" },
         },
     };
 

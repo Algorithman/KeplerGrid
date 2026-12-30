@@ -214,14 +214,13 @@ public class Column : AvaloniaObject
         CellTemplate ?? (_defaultCellTemplate ??= CreateDefaultCellTemplate());
 
     private IDataTemplate CreateDefaultCellTemplate() =>
-        new FuncDataTemplate<object>((value, _) => new TextBlock
+        new FuncDataTemplate<object>((value, _) => new Controls.CellTextBlock
         {
             Text = value?.ToString(),
             TextAlignment = TextAlignment,
             TextTrimming = TextTrimming,
             TextWrapping = TextWrapping,
             VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(4, 0),
         });
 
     private IDataTemplate? _defaultFilterTemplate;

@@ -47,32 +47,119 @@ public class RowContainer : Panel
         }
     }
 
-    /// <summary>The selected-row backdrop painted behind the cells until the theme styles it (M17).</summary>
-    private static readonly IBrush SelectionBrush = new SolidColorBrush(Color.FromArgb(0x26, 0x00, 0x6C, 0xE0));
+    /// <summary>The selected-row backdrop, painted over the row backdrop and under the cells. Themeable.</summary>
+    public static readonly StyledProperty<IBrush?> SelectedBackgroundProperty =
+        AvaloniaProperty.Register<RowContainer, IBrush?>(nameof(SelectedBackground), defaultValue: new SolidColorBrush(Color.FromArgb(0x26, 0x00, 0x6C, 0xE0)));
 
-    private readonly Border _selectorPane = new() { Background = Brushes.Transparent, Width = 0, ClipToBounds = true };
+    /// <summary>The current-row frame; <see langword="null"/> for none (the selector marker still shows).</summary>
+    public static readonly StyledProperty<IBrush?> CurrentBorderBrushProperty =
+        AvaloniaProperty.Register<RowContainer, IBrush?>(nameof(CurrentBorderBrush));
+
+    /// <summary>The row backdrop, inherited from the grid.</summary>
+    public static readonly StyledProperty<IBrush?> RowBackgroundProperty = KeplerGrid.RowBackgroundProperty.AddOwner<RowContainer>();
+
+    /// <summary>The alternate row backdrop, inherited from the grid; paints on odd item positions while alternation is on.</summary>
+    public static readonly StyledProperty<IBrush?> RowBackgroundAlternateProperty = KeplerGrid.RowBackgroundAlternateProperty.AddOwner<RowContainer>();
+
+    /// <summary>Whether alternate rows are painted, inherited from the grid.</summary>
+    public static readonly StyledProperty<bool> AlternatingRowsProperty = KeplerGrid.AlternatingRowsProperty.AddOwner<RowContainer>();
+
+    /// <summary>The grid lines, inherited from the grid; the row paints its bottom line.</summary>
+    public static readonly StyledProperty<IBrush?> GridLinesBrushProperty = KeplerGrid.GridLinesBrushProperty.AddOwner<RowContainer>();
+
+    private readonly Border _selectorPane = new() { Background = Brushes.Transparent, Width = 0, ClipToBounds = true, Classes = { "kg-row-selector" } };
     private readonly TextBlock _selectorGlyph = new()
     {
         Text = "▶",
         HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
         VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
         IsVisible = false,
+        Classes = { "kg-row-selector-glyph" },
     };
     private readonly CellRegionPanel _fixedCells = new();
     private readonly CellRegionPanel _scrollCells = new();
     private readonly Dictionary<Column, CellContainer> _cells = new();
+    private int _index = -1;
     private double _fixedWidth;
     private double _offsetX;
 
-    /// <summary>The row position this container currently displays; <c>-1</c> while pooled.</summary>
-    public int Index { get; internal set; } = -1;
+    static RowContainer()
+    {
+        // Hit-testable but invisible: the backdrops are painted in Render, so Background stays
+        // free for styles.
+        BackgroundProperty.OverrideDefaultValue<RowContainer>(Brushes.Transparent);
+    }
+
+    /// <summary>The selected-row backdrop.</summary>
+    public IBrush? SelectedBackground
+    {
+        get => GetValue(SelectedBackgroundProperty);
+        set => SetValue(SelectedBackgroundProperty, value);
+    }
+
+    /// <summary>The current-row frame brush; <see langword="null"/> for none.</summary>
+    public IBrush? CurrentBorderBrush
+    {
+        get => GetValue(CurrentBorderBrushProperty);
+        set => SetValue(CurrentBorderBrushProperty, value);
+    }
+
+    /// <summary>The row backdrop, inherited from the grid.</summary>
+    public IBrush? RowBackground
+    {
+        get => GetValue(RowBackgroundProperty);
+        set => SetValue(RowBackgroundProperty, value);
+    }
+
+    /// <summary>The alternate row backdrop, inherited from the grid.</summary>
+    public IBrush? RowBackgroundAlternate
+    {
+        get => GetValue(RowBackgroundAlternateProperty);
+        set => SetValue(RowBackgroundAlternateProperty, value);
+    }
+
+    /// <summary>Whether alternate rows are painted, inherited from the grid.</summary>
+    public bool AlternatingRows
+    {
+        get => GetValue(AlternatingRowsProperty);
+        set => SetValue(AlternatingRowsProperty, value);
+    }
+
+    /// <summary>The grid lines, inherited from the grid.</summary>
+    public IBrush? GridLinesBrush
+    {
+        get => GetValue(GridLinesBrushProperty);
+        set => SetValue(GridLinesBrushProperty, value);
+    }
+
+    /// <summary>The row position this container currently displays; <c>-1</c> while pooled. The parity selects the alternate backdrop.</summary>
+    public int Index
+    {
+        get => _index;
+        internal set
+        {
+            if (_index == value) return;
+            _index = value;
+            InvalidateChrome();
+        }
+    }
 
     /// <summary>
     /// The view index of the item this row displays — the identity of the visual row under
     /// grouping, where visual positions shift with the interleaved group headers; <c>-1</c>
-    /// while pooled. Managed by the presenter.
+    /// while pooled. Managed by the presenter. Its parity selects the alternate backdrop, so
+    /// a row keeps its shade when groups collapse around it.
     /// </summary>
-    public int ItemIndex { get; internal set; } = -1;
+    public int ItemIndex
+    {
+        get;
+        internal set
+        {
+            if (field == value) return;
+            field = value;
+            InvalidateChrome();
+        }
+    } = -1;
 
     /// <summary>The item this container currently displays; <see langword="null"/> while pooled.</summary>
     public object? Item { get; internal set; }
@@ -89,11 +176,11 @@ public class RowContainer : Panel
             }
 
             field = value;
-            Background = value ? SelectionBrush : null;
+            InvalidateChrome();
         }
     }
 
-    /// <summary>Whether the row is the grid's current row; the selector pane shows the marker. The presenter drives it.</summary>
+    /// <summary>Whether the row is the grid's current row; the frame and the selector marker show it. The presenter drives it.</summary>
     public bool IsCurrent
     {
         get;
@@ -106,6 +193,7 @@ public class RowContainer : Panel
 
             field = value;
             _selectorGlyph.IsVisible = value;
+            InvalidateChrome();
         }
     }
 
@@ -127,6 +215,10 @@ public class RowContainer : Panel
     public IReadOnlyList<CellContainer> Cells =>
         _fixedCells.Children.OfType<CellContainer>().Concat(_scrollCells.Children.OfType<CellContainer>()).ToList();
 
+    // The row's backdrops paint under the cells, its grid lines and current frame over them.
+    private readonly ChromeLayer _backdrop;
+    private readonly ChromeLayer _lines;
+
     public RowContainer()
     {
         // The regions clip themselves; the row is translated vertically by the presenter's
@@ -134,9 +226,76 @@ public class RowContainer : Panel
         _fixedCells.ClipToBounds = true;
         _scrollCells.ClipToBounds = true;
         _selectorPane.Child = _selectorGlyph;
+        _backdrop = new ChromeLayer(PaintBackdrop);
+        _lines = new ChromeLayer(PaintLines);
+        Children.Add(_backdrop);
         Children.Add(_selectorPane);
         Children.Add(_fixedCells);
         Children.Add(_scrollCells);
+        Children.Add(_lines);
+    }
+
+    /// <summary>Base or alternate backdrop, then the selection overlay.</summary>
+    private void PaintBackdrop(DrawingContext context)
+    {
+        var bounds = new Rect(Bounds.Size);
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return;
+        }
+
+        var position = ItemIndex >= 0 ? ItemIndex : Index;
+        var alternate = AlternatingRows && (position & 1) == 1;
+        context.FillRectangle((alternate ? RowBackgroundAlternate : null) ?? RowBackground ?? Brushes.Transparent, bounds);
+
+        if (IsSelected && SelectedBackground is { } selected)
+        {
+            context.FillRectangle(selected, bounds);
+        }
+    }
+
+    /// <summary>The bottom grid line, a right line per realized cell, and the current-row frame.</summary>
+    private void PaintLines(DrawingContext context)
+    {
+        var bounds = new Rect(Bounds.Size);
+        if (bounds.Width <= 0 || bounds.Height <= 0)
+        {
+            return;
+        }
+
+        if (GridLinesBrush is { } lines)
+        {
+            GridChrome.PaintLine(context, lines, bounds, bottom: true, right: false);
+
+            // Cells place themselves in region coordinates; the fixed region starts after the
+            // selector pane, the scroll region after the fixed one.
+            var selectorWidth = _selectorPane.Width;
+            foreach (var cell in _fixedCells.Children.OfType<CellContainer>())
+            {
+                GridChrome.PaintVerticalLine(context, lines, selectorWidth + cell.RegionX + cell.RegionWidth - 1, bounds.Height);
+            }
+
+            foreach (var cell in _scrollCells.Children.OfType<CellContainer>())
+            {
+                var x = selectorWidth + _fixedWidth + cell.RegionX + cell.RegionWidth - 1;
+                if (x >= selectorWidth + _fixedWidth - 1)
+                {
+                    GridChrome.PaintVerticalLine(context, lines, x, bounds.Height);
+                }
+            }
+        }
+
+        if (IsCurrent && CurrentBorderBrush is { } frame)
+        {
+            GridChrome.PaintFrame(context, frame, bounds);
+        }
+    }
+
+    /// <summary>Repaints both layers; called whenever a painted input changed.</summary>
+    private void InvalidateChrome()
+    {
+        _backdrop.InvalidateVisual();
+        _lines.InvalidateVisual();
     }
 
     /// <summary>
@@ -210,6 +369,7 @@ public class RowContainer : Panel
         // them, their arrange stays valid and the identical arrange rect skips the re-placement.
         _fixedCells.InvalidateMeasure();
         _scrollCells.InvalidateMeasure();
+        _lines.InvalidateVisual();   // the cell lines follow the cells
 
         return added > 0 || released.Count > 0;
     }
@@ -237,6 +397,8 @@ public class RowContainer : Panel
     protected override Size MeasureOverride(Size availableSize)
     {
         var selectorWidth = _selectorPane.Width;
+        _backdrop.Measure(default);
+        _lines.Measure(default);
         _selectorPane.Measure(new Size(selectorWidth, availableSize.Height));
         _fixedCells.Measure(availableSize);
         _scrollCells.Measure(availableSize);
@@ -249,11 +411,28 @@ public class RowContainer : Panel
     {
         var selectorWidth = _selectorPane.Width;
         var scrollWidth = Math.Max(0, finalSize.Width - selectorWidth - _fixedWidth);
+        _backdrop.Arrange(new Rect(finalSize));
         _selectorPane.Arrange(new Rect(0, 0, selectorWidth, finalSize.Height));
         _fixedCells.Arrange(new Rect(selectorWidth, 0, _fixedWidth, finalSize.Height));
         _scrollCells.Arrange(new Rect(selectorWidth + _fixedWidth, 0, scrollWidth, finalSize.Height));
+        _lines.Arrange(new Rect(finalSize));
 
         return finalSize;
+    }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+
+        if (change.Property == SelectedBackgroundProperty || change.Property == RowBackgroundProperty
+            || change.Property == RowBackgroundAlternateProperty || change.Property == AlternatingRowsProperty)
+        {
+            _backdrop.InvalidateVisual();
+        }
+        else if (change.Property == CurrentBorderBrushProperty || change.Property == GridLinesBrushProperty)
+        {
+            _lines.InvalidateVisual();
+        }
     }
 
     protected override AutomationPeer OnCreateAutomationPeer() => new RowContainerAutomationPeer(this);

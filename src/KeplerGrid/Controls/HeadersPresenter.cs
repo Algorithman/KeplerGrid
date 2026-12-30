@@ -38,6 +38,50 @@ public class HeadersPresenter : ColumnLayoutPanel
     public static readonly StyledProperty<bool> ShowSortIndexProperty =
         AvaloniaProperty.Register<HeadersPresenter, bool>(nameof(ShowSortIndex), defaultValue: true);
 
+    /// <summary>The auto-filter popup's surface. Themeable.</summary>
+    public static readonly StyledProperty<IBrush?> PopupBackgroundProperty =
+        AvaloniaProperty.Register<HeadersPresenter, IBrush?>(nameof(PopupBackground), defaultValue: new SolidColorBrush(Color.FromRgb(0xFA, 0xFA, 0xFA)));
+
+    /// <summary>The auto-filter popup's border brush. Themeable.</summary>
+    public static readonly StyledProperty<IBrush?> PopupBorderBrushProperty =
+        AvaloniaProperty.Register<HeadersPresenter, IBrush?>(nameof(PopupBorderBrush), defaultValue: new SolidColorBrush(Color.FromRgb(0xCC, 0xCC, 0xCC)));
+
+    /// <summary>The auto-filter popup's border thickness. Themeable.</summary>
+    public static readonly StyledProperty<Thickness> PopupBorderThicknessProperty =
+        AvaloniaProperty.Register<HeadersPresenter, Thickness>(nameof(PopupBorderThickness), defaultValue: new Thickness(1));
+
+    /// <summary>The column-reorder drop mark. Themeable.</summary>
+    public static readonly StyledProperty<IBrush?> DropMarkBrushProperty =
+        AvaloniaProperty.Register<HeadersPresenter, IBrush?>(nameof(DropMarkBrush), defaultValue: Brushes.Gray);
+
+    /// <summary>The auto-filter popup's surface.</summary>
+    public IBrush? PopupBackground
+    {
+        get => GetValue(PopupBackgroundProperty);
+        set => SetValue(PopupBackgroundProperty, value);
+    }
+
+    /// <summary>The auto-filter popup's border brush.</summary>
+    public IBrush? PopupBorderBrush
+    {
+        get => GetValue(PopupBorderBrushProperty);
+        set => SetValue(PopupBorderBrushProperty, value);
+    }
+
+    /// <summary>The auto-filter popup's border thickness.</summary>
+    public Thickness PopupBorderThickness
+    {
+        get => GetValue(PopupBorderThicknessProperty);
+        set => SetValue(PopupBorderThicknessProperty, value);
+    }
+
+    /// <summary>The column-reorder drop mark.</summary>
+    public IBrush? DropMarkBrush
+    {
+        get => GetValue(DropMarkBrushProperty);
+        set => SetValue(DropMarkBrushProperty, value);
+    }
+
     /// <summary>Horizontal movement before a header press becomes a drag. Below it, a press-release is a plain click.</summary>
     public const double DragThreshold = 4;
 
@@ -129,6 +173,7 @@ public class HeadersPresenter : ColumnLayoutPanel
     {
         _fixedHeaders.ClipToBounds = true;
         _scrollHeaders.ClipToBounds = true;
+        _dropMark.Background = DropMarkBrush;
 
         Children.Add(_fixedHeaders);
         Children.Add(_scrollHeaders);
@@ -144,17 +189,18 @@ public class HeadersPresenter : ColumnLayoutPanel
     private static Border CreateDropMark() => new()
     {
         Width = DropMarkWidth,
-        Background = Brushes.Gray,   // neutral until the theme styles it (M17)
         IsVisible = false,
         IsHitTestVisible = false,
+        Classes = { "kg-headers-dropmark" },
     };
 
     private static Border CreateSplitter() => new()
     {
         Width = SplitterWidth,
-        Background = Brushes.Transparent,   // hit-testable but invisible until the theme styles it
+        Background = Brushes.Transparent,   // hit-testable; a theme may draw the fixed-column grip
         Cursor = new Cursor(StandardCursorType.SizeWestEast),
         ZIndex = int.MaxValue,
+        Classes = { "kg-splitter" },
     };
 
     /// <summary>A region of the strip that arranges its headers at their region positions.</summary>
@@ -192,6 +238,10 @@ public class HeadersPresenter : ColumnLayoutPanel
         if (change.Property == HeaderHeightProperty || change.Property == OffsetProperty)
         {
             InvalidateMeasure();
+        }
+        else if (change.Property == DropMarkBrushProperty)
+        {
+            _dropMark.Background = DropMarkBrush;
         }
         else if (change.Property == ViewProperty)
         {
@@ -281,12 +331,12 @@ public class HeadersPresenter : ColumnLayoutPanel
         var dropdown = new AutoFilterDropdown(View, property, column);
         var host = new Border
         {
-            // Until the theme styles the popup (M17): a light surface with a hairline border.
-            Background = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromRgb(0xFA, 0xFA, 0xFA)),
-            BorderBrush = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Color.FromRgb(0xCC, 0xCC, 0xCC)),
-            BorderThickness = new Thickness(1),
+            Background = PopupBackground,
+            BorderBrush = PopupBorderBrush,
+            BorderThickness = PopupBorderThickness,
             MinWidth = 150,
             Child = dropdown,
+            Classes = { "kg-filter-popup" },
         };
 
         _filterPopup = new Popup

@@ -39,15 +39,38 @@ public class HeaderContainer : Panel
     public static readonly StyledProperty<bool> IsFilterActiveProperty =
         AvaloniaProperty.Register<HeaderContainer, bool>(nameof(IsFilterActive));
 
+    /// <summary>The header backdrop while its column is sorted; <see langword="null"/> for none. Themeable.</summary>
+    public static readonly StyledProperty<IBrush?> SortedBackgroundProperty =
+        AvaloniaProperty.Register<HeaderContainer, IBrush?>(nameof(SortedBackground));
+
+    /// <summary>Where the sort glyph sits vertically in the header — a classic look pins it to the bottom. Themeable.</summary>
+    public static readonly StyledProperty<VerticalAlignment> SortGlyphVerticalAlignmentProperty =
+        AvaloniaProperty.Register<HeaderContainer, VerticalAlignment>(nameof(SortGlyphVerticalAlignment), defaultValue: VerticalAlignment.Center);
+
+    /// <summary>The sort glyph's margin within its badge slot. Themeable.</summary>
+    public static readonly StyledProperty<Thickness> SortGlyphMarginProperty =
+        AvaloniaProperty.Register<HeaderContainer, Thickness>(nameof(SortGlyphMargin));
+
+    /// <summary>The auto-filter button's foreground while the column has checked values. Themeable.</summary>
+    public static readonly StyledProperty<IBrush?> FilterActiveForegroundProperty =
+        AvaloniaProperty.Register<HeaderContainer, IBrush?>(nameof(FilterActiveForeground), defaultValue: new SolidColorBrush(Color.FromArgb(0xFF, 0x00, 0x6C, 0xE0)));
+
+    /// <summary>The grid lines, inherited from the grid; the header paints its right line.</summary>
+    public static readonly StyledProperty<IBrush?> GridLinesBrushProperty = KeplerGrid.GridLinesBrushProperty.AddOwner<HeaderContainer>();
+
     /// <summary>The auto-filter button's zone, between the sort badge and the right grip.</summary>
     internal const double FilterButtonWidth = 14;
 
-    /// <summary>The active-filter accent until the theme styles it (M17).</summary>
-    private static readonly IBrush FilterActiveBrush = new SolidColorBrush(Color.FromArgb(0xFF, 0x00, 0x6C, 0xE0));
+    static HeaderContainer()
+    {
+        // Hit-testable but invisible: presses on the header body (sort clicks, drag-reorder) must
+        // land on the header, not fall through to whatever sits behind the grid.
+        BackgroundProperty.OverrideDefaultValue<HeaderContainer>(Brushes.Transparent);
+    }
 
-    private readonly ContentPresenter _title = new() { VerticalContentAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _sortGlyph = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _sortLevel = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 0, 0) };
+    private readonly TextBlock _title = new() { VerticalAlignment = VerticalAlignment.Center, Classes = { "kg-header-title" } };
+    private readonly TextBlock _sortGlyph = new() { VerticalAlignment = VerticalAlignment.Center, Classes = { "kg-sort-glyph" } };
+    private readonly TextBlock _sortLevel = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 0, 0), Classes = { "kg-sort-level" } };
     private readonly Button _filterButton = CreateFilterButton();
     private readonly Border _leftGrip = CreateGrip();
     private readonly Border _rightGrip = CreateGrip();
@@ -55,6 +78,17 @@ public class HeaderContainer : Panel
     private Column? _resizeTarget;
     private double _resizeStartWidth;
     private double _resizeStartX;
+
+    /// <summary>Paints the header's right grid line, like the cells below it.</summary>
+    private readonly ChromeLayer _lines;
+
+    private void PaintLines(DrawingContext context)
+    {
+        if (GridLinesBrush is { } lines && Bounds.Width > 0 && Bounds.Height > 0)
+        {
+            GridChrome.PaintLine(context, lines, new Rect(Bounds.Size), bottom: false, right: true);
+        }
+    }
 
     /// <summary>The column this header currently displays; <see langword="null"/> while pooled.</summary>
     public Column? Column { get; internal set; }
@@ -107,6 +141,41 @@ public class HeaderContainer : Panel
         set => SetValue(IsFilterActiveProperty, value);
     }
 
+    /// <summary>The header backdrop while its column is sorted; <see langword="null"/> for none.</summary>
+    public IBrush? SortedBackground
+    {
+        get => GetValue(SortedBackgroundProperty);
+        set => SetValue(SortedBackgroundProperty, value);
+    }
+
+    /// <summary>Where the sort glyph sits vertically in the header.</summary>
+    public VerticalAlignment SortGlyphVerticalAlignment
+    {
+        get => GetValue(SortGlyphVerticalAlignmentProperty);
+        set => SetValue(SortGlyphVerticalAlignmentProperty, value);
+    }
+
+    /// <summary>The sort glyph's margin within its badge slot.</summary>
+    public Thickness SortGlyphMargin
+    {
+        get => GetValue(SortGlyphMarginProperty);
+        set => SetValue(SortGlyphMarginProperty, value);
+    }
+
+    /// <summary>The auto-filter button's foreground while the column has checked values.</summary>
+    public IBrush? FilterActiveForeground
+    {
+        get => GetValue(FilterActiveForegroundProperty);
+        set => SetValue(FilterActiveForegroundProperty, value);
+    }
+
+    /// <summary>The grid lines, inherited from the grid.</summary>
+    public IBrush? GridLinesBrush
+    {
+        get => GetValue(GridLinesBrushProperty);
+        set => SetValue(GridLinesBrushProperty, value);
+    }
+
     /// <summary>Raised when the auto-filter button is clicked — the strip opens the dropdown.</summary>
     internal event EventHandler? FilterButtonClicked;
 
@@ -122,20 +191,20 @@ public class HeaderContainer : Panel
         Background = Brushes.Transparent,
         Focusable = false,
         IsVisible = false,
+        Classes = { "kg-filter-button" },
     };
 
     public HeaderContainer()
     {
-        // Hit-testable but invisible until the theme paints the header: presses on the header
-        // body (sort clicks, drag-reorder) must land on the header, not fall through to
-        // whatever sits behind the grid.
-        Background = Brushes.Transparent;
+        _lines = new ChromeLayer(PaintLines);
         Children.Add(_title);
         Children.Add(_sortGlyph);
         Children.Add(_sortLevel);
         Children.Add(_filterButton);
         Children.Add(_leftGrip);
         Children.Add(_rightGrip);
+        Children.Add(_lines);
+        ApplyChrome();
 
         foreach (var grip in new[] { _leftGrip, _rightGrip })
         {
@@ -153,29 +222,57 @@ public class HeaderContainer : Panel
 
     private static Border CreateGrip() => new()
     {
-        Background = Brushes.Transparent,   // hit-testable but invisible until the theme styles it
+        Background = Brushes.Transparent,   // hit-testable; the theme may show a hover line
         Cursor = new Cursor(StandardCursorType.SizeWestEast),
+        Classes = { "kg-grip" },
     };
 
-    /// <summary>The header's title content.</summary>
-    public object? Content => _title.Content;
+    /// <summary>The header's title text.</summary>
+    public string? Content => _title.Text;
 
     /// <summary>Rebinds the header to <see cref="Column"/>'s title and tooltip.</summary>
     public void Refresh()
     {
-        _title.Content = Column?.EffectiveTitle;
+        _title.Text = Column?.EffectiveTitle;
         ToolTip.SetTip(this, Column?.Tooltip);
     }
 
     internal void Reset()
     {
         Column = null;
-        _title.Content = null;
+        _title.Text = null;
         ToolTip.SetTip(this, null);
         SortDirection = SortDirection.None;
         SortLevel = -1;
         ShowFilterButton = false;
         IsFilterActive = false;
+    }
+
+    /// <summary>Applies the themeable chrome to the parts: sorted backdrop, glyph placement, filter accent.</summary>
+    private void ApplyChrome()
+    {
+        if (SortDirection != SortDirection.None && SortedBackground is { } sorted)
+        {
+            Background = sorted;
+        }
+        else
+        {
+            // Clear rather than assign null: a local null would beat the theme's Background setter.
+            ClearValue(BackgroundProperty);
+        }
+
+        _sortGlyph.VerticalAlignment = SortGlyphVerticalAlignment;
+        _sortGlyph.Margin = SortGlyphMargin;
+
+        // Same here: a local null would beat the theme's Foreground setter on the button.
+        if (IsFilterActive && FilterActiveForeground is { } accent)
+        {
+            _filterButton.Foreground = accent;
+        }
+        else
+        {
+            _filterButton.ClearValue(Button.ForegroundProperty);
+        }
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -187,23 +284,21 @@ public class HeaderContainer : Panel
             RefreshSortBadge();
             InvalidateMeasure();
         }
+
+        if (change.Property == SortDirectionProperty || change.Property == IsFilterActiveProperty
+            || change.Property == SortedBackgroundProperty || change.Property == SortGlyphVerticalAlignmentProperty
+            || change.Property == SortGlyphMarginProperty || change.Property == FilterActiveForegroundProperty)
+        {
+            ApplyChrome();
+        }
         else if (change.Property == ShowFilterButtonProperty)
         {
             _filterButton.IsVisible = ShowFilterButton;
             InvalidateMeasure();
         }
-        else if (change.Property == IsFilterActiveProperty)
+        else if (change.Property == GridLinesBrushProperty)
         {
-            // Clear the value instead of assigning null: a local null would beat the theme's
-            // Foreground setter and leave the glyph with no brush at all until hover styled it.
-            if (IsFilterActive)
-            {
-                _filterButton.Foreground = FilterActiveBrush;
-            }
-            else
-            {
-                _filterButton.ClearValue(Button.ForegroundProperty);
-            }
+            _lines.InvalidateVisual();
         }
     }
 
@@ -241,6 +336,7 @@ public class HeaderContainer : Panel
         _filterButton.Measure(new Size(FilterButtonWidth, availableSize.Height));
         _leftGrip.Measure(new Size(GripWidth, availableSize.Height));
         _rightGrip.Measure(new Size(GripWidth, availableSize.Height));
+        _lines.Measure(default);
 
         var width = double.IsFinite(availableSize.Width)
             ? _title.DesiredSize.Width + 2 * GripWidth + SortBadgeWidth() + FilterZoneWidth()
@@ -255,6 +351,7 @@ public class HeaderContainer : Panel
         _title.Arrange(new Rect(GripWidth, 0, titleWidth, finalSize.Height));
         _leftGrip.Arrange(new Rect(0, 0, GripWidth, finalSize.Height));
         _rightGrip.Arrange(new Rect(finalSize.Width - GripWidth, 0, GripWidth, finalSize.Height));
+        _lines.Arrange(new Rect(finalSize));
 
         if (FilterZoneWidth() > 0)
         {

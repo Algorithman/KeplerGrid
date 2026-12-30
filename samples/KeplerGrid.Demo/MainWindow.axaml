@@ -18,8 +18,17 @@
             <CheckBox x:Name="FreezeCheck" Content="Freeze first column" Margin="0,0,16,0" IsCheckedChanged="OnFreezeChanged" />
             <CheckBox x:Name="SortIndexCheck" Content="Sort numbers" IsChecked="True" Margin="0,0,16,0" IsCheckedChanged="OnSortIndexChanged" />
             <CheckBox x:Name="RowSelectorCheck" Content="Row selector" Margin="0,0,16,0" IsCheckedChanged="OnRowSelectorChanged" />
-            <CheckBox x:Name="FilterRowCheck" Content="Filter row" Margin="0,0,16,0" IsCheckedChanged="OnFilterRowChanged" />
+            <CheckBox x:Name="FilterRowCheck" Content="Filter row" IsChecked="True" Margin="0,0,16,0" IsCheckedChanged="OnFilterRowChanged" />
             <CheckBox x:Name="GroupCheck" Content="Group by Department" Margin="0,0,16,0" IsCheckedChanged="OnGroupChanged" />
+            <CheckBox x:Name="AlternatingCheck" Content="Alternating rows" Margin="0,0,16,0" IsCheckedChanged="OnAlternatingChanged" />
+            <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,16,0">
+                <TextBlock VerticalAlignment="Center" Text="Theme:" />
+                <ComboBox x:Name="ThemeBox" SelectedIndex="1" MinWidth="110" VerticalContentAlignment="Center">
+                    <ComboBoxItem Content="Default" />
+                    <ComboBoxItem Content="Classic" />
+                </ComboBox>
+                <CheckBox x:Name="DarkCheck" Content="Dark" VerticalAlignment="Center" IsCheckedChanged="OnDarkChanged" />
+            </StackPanel>
             <TextBlock VerticalAlignment="Center" Opacity="0.7"
                        Text="Drag a header onto the group-by area to group; chips reorder, drag out to remove, click to sort; click a group header to select its rows. Click a header to sort; the ▼ button filters by values; the filter row parses &gt; 30, a OR b, NOT x, NULL — and a department's title filters on its id (= Engineering); arrows, Tab, PgUp/PgDn navigate; Space toggles selection." />
         </WrapPanel>

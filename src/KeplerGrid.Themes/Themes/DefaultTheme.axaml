@@ -1,12 +1,99 @@
 <Styles xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:kg="using:KeplerGrid"
+        xmlns:kgc="using:KeplerGrid.Controls">
 
     <!--
-      KeplerGrid default theme (Fluent-based, light + dark aware).
-
-      Grid control styles land here from M9 (view foundation) onward.
-      Theme-specific resource keys are prefixed "KeplerGrid" to leave
-      room for the multi-theme infrastructure planned for T2-10.
+      KeplerGrid default theme: the control's built-in look, expressed as light and dark
+      resources. Every visual the grid paints comes from a styled property with a code
+      default; the styles below feed those properties from the theme dictionaries, so the
+      same theme follows the application's ThemeVariant at runtime. Resource keys carry the
+      "KeplerGrid" prefix to leave room for other themes.
     -->
+
+    <Styles.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="KeplerGridSelectedRowBrush" Color="#26006CE0" />
+                    <SolidColorBrush x:Key="KeplerGridSelectedCellBrush" Color="#3D006CE0" />
+                    <SolidColorBrush x:Key="KeplerGridCurrentRowBrush" Color="#00006CE0" />
+                    <SolidColorBrush x:Key="KeplerGridCurrentCellBrush" Color="#FF006CE0" />
+                    <SolidColorBrush x:Key="KeplerGridAccentBrush" Color="#FF006CE0" />
+                    <SolidColorBrush x:Key="KeplerGridGroupByBackgroundBrush" Color="#FF808080" />
+                    <SolidColorBrush x:Key="KeplerGridChipBackgroundBrush" Color="#FFDDDDDD" />
+                    <SolidColorBrush x:Key="KeplerGridChipBorderBrush" Color="#00000000" />
+                    <SolidColorBrush x:Key="KeplerGridGroupHeaderBackgroundBrush" Color="#FFE8E8E8" />
+                    <SolidColorBrush x:Key="KeplerGridMarkerBorderBrush" Color="#FF999999" />
+                    <SolidColorBrush x:Key="KeplerGridMarkerCheckedBrush" Color="#FF006CE0" />
+                    <SolidColorBrush x:Key="KeplerGridMarkerPartialBrush" Color="#66006CE0" />
+                    <SolidColorBrush x:Key="KeplerGridPopupBackgroundBrush" Color="#FFFAFAFA" />
+                    <SolidColorBrush x:Key="KeplerGridPopupBorderBrush" Color="#FFCCCCCC" />
+                    <SolidColorBrush x:Key="KeplerGridParseErrorBrush" Color="#FFCD5C5C" />
+                    <SolidColorBrush x:Key="KeplerGridDropMarkBrush" Color="#FF808080" />
+                </ResourceDictionary>
+
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="KeplerGridSelectedRowBrush" Color="#2660CDFF" />
+                    <SolidColorBrush x:Key="KeplerGridSelectedCellBrush" Color="#3D60CDFF" />
+                    <SolidColorBrush x:Key="KeplerGridCurrentRowBrush" Color="#0060CDFF" />
+                    <SolidColorBrush x:Key="KeplerGridCurrentCellBrush" Color="#FF60CDFF" />
+                    <SolidColorBrush x:Key="KeplerGridAccentBrush" Color="#FF60CDFF" />
+                    <SolidColorBrush x:Key="KeplerGridGroupByBackgroundBrush" Color="#FF3A3A3A" />
+                    <SolidColorBrush x:Key="KeplerGridChipBackgroundBrush" Color="#FF3A3A3A" />
+                    <SolidColorBrush x:Key="KeplerGridChipBorderBrush" Color="#00000000" />
+                    <SolidColorBrush x:Key="KeplerGridGroupHeaderBackgroundBrush" Color="#FF333333" />
+                    <SolidColorBrush x:Key="KeplerGridMarkerBorderBrush" Color="#FF777777" />
+                    <SolidColorBrush x:Key="KeplerGridMarkerCheckedBrush" Color="#FF60CDFF" />
+                    <SolidColorBrush x:Key="KeplerGridMarkerPartialBrush" Color="#6660CDFF" />
+                    <SolidColorBrush x:Key="KeplerGridPopupBackgroundBrush" Color="#FF2B2B2B" />
+                    <SolidColorBrush x:Key="KeplerGridPopupBorderBrush" Color="#FF666666" />
+                    <SolidColorBrush x:Key="KeplerGridParseErrorBrush" Color="#FFE57373" />
+                    <SolidColorBrush x:Key="KeplerGridDropMarkBrush" Color="#FFAAAAAA" />
+                </ResourceDictionary>
+
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Styles.Resources>
+
+    <!-- Rows and cells -->
+    <Style Selector="kgc|RowContainer">
+        <Setter Property="SelectedBackground" Value="{DynamicResource KeplerGridSelectedRowBrush}" />
+        <Setter Property="CurrentBorderBrush" Value="{DynamicResource KeplerGridCurrentRowBrush}" />
+    </Style>
+    <Style Selector="kgc|CellContainer">
+        <Setter Property="SelectedBackground" Value="{DynamicResource KeplerGridSelectedCellBrush}" />
+        <Setter Property="CurrentBorderBrush" Value="{DynamicResource KeplerGridCurrentCellBrush}" />
+    </Style>
+
+    <!-- Headers -->
+    <Style Selector="kgc|HeaderContainer">
+        <Setter Property="FilterActiveForeground" Value="{DynamicResource KeplerGridAccentBrush}" />
+    </Style>
+    <Style Selector="kgc|HeadersPresenter">
+        <Setter Property="PopupBackground" Value="{DynamicResource KeplerGridPopupBackgroundBrush}" />
+        <Setter Property="PopupBorderBrush" Value="{DynamicResource KeplerGridPopupBorderBrush}" />
+        <Setter Property="DropMarkBrush" Value="{DynamicResource KeplerGridDropMarkBrush}" />
+    </Style>
+
+    <!-- Group-by area and group rows -->
+    <Style Selector="kgc|GroupByPanel">
+        <Setter Property="Background" Value="{DynamicResource KeplerGridGroupByBackgroundBrush}" />
+        <Setter Property="ChipBackground" Value="{DynamicResource KeplerGridChipBackgroundBrush}" />
+        <Setter Property="ChipBorderBrush" Value="{DynamicResource KeplerGridChipBorderBrush}" />
+        <Setter Property="DropMarkBrush" Value="{DynamicResource KeplerGridDropMarkBrush}" />
+    </Style>
+    <Style Selector="kgc|GroupRowContainer">
+        <Setter Property="Background" Value="{DynamicResource KeplerGridGroupHeaderBackgroundBrush}" />
+        <Setter Property="MarkerBorderBrush" Value="{DynamicResource KeplerGridMarkerBorderBrush}" />
+        <Setter Property="MarkerCheckedBrush" Value="{DynamicResource KeplerGridMarkerCheckedBrush}" />
+        <Setter Property="MarkerPartialBrush" Value="{DynamicResource KeplerGridMarkerPartialBrush}" />
+    </Style>
+
+    <!-- Filter row -->
+    <Style Selector="kgc|FilterCell">
+        <Setter Property="ParseErrorBorderBrush" Value="{DynamicResource KeplerGridParseErrorBrush}" />
+    </Style>
 
 </Styles>

@@ -71,6 +71,7 @@ public class AutoFilterDropdown : Panel
         MinHeight = 0,
         Padding = new Thickness(6, 2),
         Margin = new Thickness(0, 0, 6, 0),
+        Classes = { "kg-dropdown-command" },
     };
 
     /// <summary>Builds the checklist rows: the property's distinct values in display order, plus null.</summary>
@@ -94,6 +95,7 @@ public class AutoFilterDropdown : Panel
                 IsChecked = Contains(checkedValues, value),
                 Margin = new Thickness(2, 0),
                 MinHeight = 0,
+                Classes = { "kg-dropdown-row" },
             };
             System.EventHandler<Avalonia.Interactivity.RoutedEventArgs> handler =
                 (_, _) => SyncValue(value, checkBox.IsChecked == true);

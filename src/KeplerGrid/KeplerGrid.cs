@@ -27,9 +27,10 @@ namespace KeplerGrid;
 /// </para>
 /// <para>
 /// The default template hosts a <see cref="RowsPresenter"/> (named <c>PART_RowsPresenter</c>)
-/// which realizes only the visible rows and cells, recycling containers through pools. Until the
-/// control carries its own full theme, the template presents rows directly; scroll-host styling
-/// arrives with the theming milestone.
+/// which realizes only the visible rows and cells, recycling containers through pools. Every
+/// state-driven visual is a styled property with a built-in default, so the grid is usable
+/// without a theme and a theme restyles it: <c>KeplerGrid.Themes</c> ships the default look
+/// (light/dark) and a classic look, included with a <c>StyleInclude</c>.
 /// </para>
 /// </remarks>
 public class KeplerGrid : TemplatedControl
@@ -66,6 +67,26 @@ public class KeplerGrid : TemplatedControl
 
     public static readonly StyledProperty<bool> ShowSortIndexProperty =
         AvaloniaProperty.Register<KeplerGrid, bool>(nameof(ShowSortIndex), defaultValue: true);
+
+    /// <summary>The row backdrop; the rows inherit it and paint it behind their cells. <see langword="null"/> leaves the grid's own background visible.</summary>
+    public static readonly StyledProperty<IBrush?> RowBackgroundProperty =
+        AvaloniaProperty.Register<KeplerGrid, IBrush?>(nameof(RowBackground), inherits: true);
+
+    /// <summary>The backdrop of every other row (odd item positions) while <see cref="AlternatingRows"/> is on. Inherited by the rows.</summary>
+    public static readonly StyledProperty<IBrush?> RowBackgroundAlternateProperty =
+        AvaloniaProperty.Register<KeplerGrid, IBrush?>(nameof(RowBackgroundAlternate), inherits: true);
+
+    /// <summary>Whether alternate rows are painted with <see cref="RowBackgroundAlternate"/>. Inherited by the rows.</summary>
+    public static readonly StyledProperty<bool> AlternatingRowsProperty =
+        AvaloniaProperty.Register<KeplerGrid, bool>(nameof(AlternatingRows), inherits: true);
+
+    /// <summary>Lines between rows and between cells; <see langword="null"/> for none. Inherited by the rows, cells and headers, which paint it.</summary>
+    public static readonly StyledProperty<IBrush?> GridLinesBrushProperty =
+        AvaloniaProperty.Register<KeplerGrid, IBrush?>(nameof(GridLinesBrush), inherits: true);
+
+    /// <summary>The default cell text's padding inside its cell. Inherited: the cell text blocks read it.</summary>
+    public static readonly StyledProperty<Thickness> CellPaddingProperty =
+        AvaloniaProperty.Register<KeplerGrid, Thickness>(nameof(CellPadding), defaultValue: new Thickness(4, 0), inherits: true);
 
     public static readonly StyledProperty<SelectionUnit> SelectionUnitProperty =
         AvaloniaProperty.Register<KeplerGrid, SelectionUnit>(nameof(SelectionUnit), defaultValue: SelectionUnit.Row);
@@ -156,7 +177,14 @@ public class KeplerGrid : TemplatedControl
             layout.Children.Add(headersHost);
             layout.Children.Add(rowsScroll);
 
-            return new Border { Child = layout };
+            // The root carries the control's own surface: the theme styles Background, BorderBrush,
+            // BorderThickness and CornerRadius on the grid.
+            var root = new Border { Child = layout };
+            root.Bind(Border.BackgroundProperty, parent.GetObservable(BackgroundProperty));
+            root.Bind(Border.BorderBrushProperty, parent.GetObservable(BorderBrushProperty));
+            root.Bind(Border.BorderThicknessProperty, parent.GetObservable(BorderThicknessProperty));
+            root.Bind(Border.CornerRadiusProperty, parent.GetObservable(CornerRadiusProperty));
+            return root;
         });
         TemplatedControl.TemplateProperty.OverrideDefaultValue(typeof(KeplerGrid), template);
     }
@@ -302,6 +330,41 @@ public class KeplerGrid : TemplatedControl
     {
         get => GetValue(ShowSortIndexProperty);
         set => SetValue(ShowSortIndexProperty, value);
+    }
+
+    /// <summary>The row backdrop; <see langword="null"/> leaves the grid's own background visible.</summary>
+    public IBrush? RowBackground
+    {
+        get => GetValue(RowBackgroundProperty);
+        set => SetValue(RowBackgroundProperty, value);
+    }
+
+    /// <summary>The backdrop of every other row while <see cref="AlternatingRows"/> is on.</summary>
+    public IBrush? RowBackgroundAlternate
+    {
+        get => GetValue(RowBackgroundAlternateProperty);
+        set => SetValue(RowBackgroundAlternateProperty, value);
+    }
+
+    /// <summary>Whether alternate rows are painted with <see cref="RowBackgroundAlternate"/>. Default <see langword="false"/>.</summary>
+    public bool AlternatingRows
+    {
+        get => GetValue(AlternatingRowsProperty);
+        set => SetValue(AlternatingRowsProperty, value);
+    }
+
+    /// <summary>Lines between rows and between cells; <see langword="null"/> for none.</summary>
+    public IBrush? GridLinesBrush
+    {
+        get => GetValue(GridLinesBrushProperty);
+        set => SetValue(GridLinesBrushProperty, value);
+    }
+
+    /// <summary>The default cell text's padding inside its cell.</summary>
+    public Thickness CellPadding
+    {
+        get => GetValue(CellPaddingProperty);
+        set => SetValue(CellPaddingProperty, value);
     }
 
     /// <summary>Whether a narrow row-selector pane sits left of the rows (the current-row marker; clicking it selects the row).</summary>

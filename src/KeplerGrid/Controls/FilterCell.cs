@@ -24,6 +24,20 @@ public class FilterCell : Border
     public static readonly StyledProperty<string> TextProperty =
         AvaloniaProperty.Register<FilterCell, string>(nameof(Text));
 
+    /// <summary>The frame around an editor whose text failed to parse. Themeable.</summary>
+    public static readonly StyledProperty<IBrush?> ParseErrorBorderBrushProperty =
+        AvaloniaProperty.Register<FilterCell, IBrush?>(nameof(ParseErrorBorderBrush), defaultValue: Brushes.IndianRed);
+
+    /// <summary>The failed-parse frame's thickness. Themeable.</summary>
+    public static readonly StyledProperty<Thickness> ParseErrorBorderThicknessProperty =
+        AvaloniaProperty.Register<FilterCell, Thickness>(nameof(ParseErrorBorderThickness), defaultValue: new Thickness(1));
+
+    static FilterCell()
+    {
+        // Hit-testable but invisible: presses on the editor must reach it.
+        BackgroundProperty.OverrideDefaultValue<FilterCell>(Brushes.Transparent);
+    }
+
     private readonly Grid _host = new();
     private readonly ContentPresenter _editorHost = new();
     private readonly Button _clear = new()
@@ -40,6 +54,7 @@ public class FilterCell : Border
         Background = Brushes.Transparent,
         Focusable = false,
         IsVisible = false,
+        Classes = { "kg-clear", "kg-filter-clear" },
     };
 
     /// <summary>The column this cell filters; <see langword="null"/> while pooled.</summary>
@@ -57,7 +72,21 @@ public class FilterCell : Border
         set => SetValue(TextProperty, value);
     }
 
-    /// <summary>Whether the current text failed to parse; the previously applied criterion stays active. Styled by the theme later (M17).</summary>
+    /// <summary>The frame around an editor whose text failed to parse.</summary>
+    public IBrush? ParseErrorBorderBrush
+    {
+        get => GetValue(ParseErrorBorderBrushProperty);
+        set => SetValue(ParseErrorBorderBrushProperty, value);
+    }
+
+    /// <summary>The failed-parse frame's thickness.</summary>
+    public Thickness ParseErrorBorderThickness
+    {
+        get => GetValue(ParseErrorBorderThicknessProperty);
+        set => SetValue(ParseErrorBorderThicknessProperty, value);
+    }
+
+    /// <summary>Whether the current text failed to parse; the previously applied criterion stays active.</summary>
     public bool HasParseError
     {
         get;
@@ -69,8 +98,22 @@ public class FilterCell : Border
             }
 
             field = value;
-            BorderThickness = value ? new Thickness(1, 1, 1, 1) : default;
-            BorderBrush = value ? Brushes.IndianRed : null;
+            ApplyChrome();
+        }
+    }
+
+    /// <summary>Shows the failed-parse frame while flagged; clears the values otherwise so styles stay in effect.</summary>
+    private void ApplyChrome()
+    {
+        if (HasParseError && ParseErrorBorderBrush is { } error)
+        {
+            BorderBrush = error;
+            BorderThickness = ParseErrorBorderThickness;
+        }
+        else
+        {
+            ClearValue(BorderBrushProperty);
+            ClearValue(BorderThicknessProperty);
         }
     }
 
@@ -91,9 +134,6 @@ public class FilterCell : Border
 
     public FilterCell()
     {
-        // Hit-testable but invisible until styled: presses on the editor must reach it.
-        Background = Brushes.Transparent;
-
         _host.ColumnDefinitions.Add(new ColumnDefinition(GridLength.Star));
         _host.ColumnDefinitions.Add(new ColumnDefinition(new GridLength(18)));
         Grid.SetColumn(_editorHost, 0);
@@ -129,6 +169,10 @@ public class FilterCell : Border
             {
                 TextChanged?.Invoke(this, EventArgs.Empty);
             }
+        }
+        else if (change.Property == ParseErrorBorderBrushProperty || change.Property == ParseErrorBorderThicknessProperty)
+        {
+            ApplyChrome();
         }
     }
 

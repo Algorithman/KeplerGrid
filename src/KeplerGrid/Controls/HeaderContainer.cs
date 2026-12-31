@@ -77,7 +77,7 @@ public class HeaderContainer : Panel
     private bool _resizing;
     private Column? _resizeTarget;
     private double _resizeStartWidth;
-    private double _resizeStartX;
+    private Point _resizeStartPointer;
 
     /// <summary>Paints the header's right grid line, like the cells below it.</summary>
     private readonly ChromeLayer _lines;
@@ -395,7 +395,10 @@ public class HeaderContainer : Panel
         }
 
         _resizeStartWidth = ReferenceEquals(sender, _rightGrip) ? Bounds.Width : LeftNeighborWidth;
-        _resizeStartX = e.GetPosition(this).X;
+        // The pointer is tracked in the window's coordinates: when the left grip resizes the
+        // neighbor, this header itself slides with the resized layout, and measuring inside it
+        // would feed the drag's own movement back into the delta.
+        _resizeStartPointer = PointerInWindow(e);
         _resizing = true;
         e.Pointer.Capture((IInputElement)sender!);
         e.Handled = true;
@@ -408,10 +411,13 @@ public class HeaderContainer : Panel
             return;
         }
 
-        var delta = e.GetPosition(this).X - _resizeStartX;
+        var delta = PointerInWindow(e).X - _resizeStartPointer.X;
         SetResizedWidth(_resizeTarget, _resizeStartWidth + delta);
         e.Handled = true;
     }
+
+    private Point PointerInWindow(PointerEventArgs e) =>
+        TopLevel.GetTopLevel(this) is { } root ? e.GetPosition(root) : e.GetPosition(this);
 
     private void OnGripReleased(object? sender, PointerReleasedEventArgs e)
     {

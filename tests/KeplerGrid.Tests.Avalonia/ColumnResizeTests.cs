@@ -103,6 +103,32 @@ public class ColumnResizeTests
     }
 
     [AvaloniaFact]
+    public void Dragging_the_left_grip_tracks_the_full_cursor_distance_over_a_move_stream()
+    {
+        var grid = GridWithColumns(new Column { FieldName = "Name" }, new Column { FieldName = "Age" });
+        grid.ItemsSource = People();
+        var window = Host(grid);
+        var before = Header(grid, "Name").Bounds.Width;
+
+        // Age's left grip (just right of the divider) resizes Name. The real pointer streams
+        // many small moves — and growing Name slides Age's header itself, so the pointer must
+        // be measured in coordinates that do not move with the resized layout. A single big
+        // move cannot tell the difference; a stream can.
+        var grip = GripPoint(window, Header(grid, "Age"), rightEdge: false);
+        window.MouseDown(grip, MouseButton.Left, RawInputModifiers.None);
+        foreach (var i in Enumerable.Range(1, 4))
+        {
+            window.MouseMove(Drag(grip, 10 * i), RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        window.MouseUp(Drag(grip, 40), MouseButton.Left, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(before + 40, Header(grid, "Name").Bounds.Width, 1);   // the full distance, no feedback halving
+    }
+
+    [AvaloniaFact]
     public void Dragging_a_left_grip_left_shrinks_the_neighbor()
     {
         var grid = GridWithColumns(

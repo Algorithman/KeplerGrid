@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using KeplerGrid;
 using KeplerGrid.Data;
+using KeplerGrid.Settings;
 using KeplerGrid.Editing;
 
 namespace KeplerGrid.Demo;
@@ -36,6 +37,12 @@ public partial class MainWindow : Window
         Grid.ItemsSource = CreateView(GenerateEmployees(4_000));
         ConfigureDepartmentLookup();
         ConfigureCalculatedColumn();
+
+        // The grid's layout persists across runs through a file next to the executable.
+        Grid.SettingsRepository = new FileSettingsRepository("keplergrid-demo-settings.xml");
+        Grid.SettingsKey = "demo";
+        Grid.LoadUserSettings();
+        Closing += (_, _) => Grid.SaveUserSettings();
 
         // A stat row under the data: one function per column, computed over the filtered items;
         // the "Statistics…" context-menu entry adds and removes cells.
@@ -401,4 +408,14 @@ public sealed class BoolToCheckMarkTemplate : Avalonia.Controls.Templates.IDataT
         : null;
 
     public bool Match(object? data) => data is bool;
+}
+
+/// <summary>The demo's settings seam: an XML file next to the executable.</summary>
+public sealed class FileSettingsRepository(string fileName) : ISettingsRepository
+{
+    private string Path => System.IO.Path.Combine(AppContext.BaseDirectory, fileName);
+
+    public string? Load(string key) => File.Exists(Path) ? File.ReadAllText(Path) : null;
+
+    public void Save(string key, string settings) => File.WriteAllText(Path, settings);
 }

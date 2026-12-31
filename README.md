@@ -37,6 +37,7 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 - Clipboard copy (Ctrl+C) as text, CSV and HTML at once, with replaceable per-format exporters; drag selected content out (opt-in)
 - Built-in search (Ctrl+F): incremental, debounced, highlight matches, expand collapsed groups around hits, F3 navigation
 - Stats/aggregates (count, sum, avg, min, max, …) in a stat row and inline in group headers, with format/culture/label placement and an editor window
+- Settings persistence (`SaveUserSettings`/`LoadUserSettings`) through a host-provided repository: widths, positions, visibility, titles, fixed columns, sorting, grouping, filters, stat cells — scope flag-selectable
 - Settings persistence (column widths, sort, group, filter state)
 - Clipboard export (CSV/HTML), printing and print preview
 

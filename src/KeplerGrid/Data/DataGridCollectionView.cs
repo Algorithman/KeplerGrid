@@ -99,7 +99,10 @@ public sealed partial class DataGridCollectionView :
     /// <param name="source">The items source; may be <see langword="null"/> (an empty view).</param>
     /// <param name="itemType">Pins the item type when the source's own type is too weak to infer it.</param>
     /// <param name="autoCreateItemProperties">Whether to describe the items automatically. Pass <see langword="false"/> to declare <see cref="ItemProperties"/> by hand.</param>
-    public DataGridCollectionView(IEnumerable? source, Type? itemType = null, bool autoCreateItemProperties = true)
+    /// <param name="groupDescriptions">Adopts an externally owned grouping-level collection in place of the view's own; edits on it regroup this view. The shared-ownership seam of the hierarchical group-by.</param>
+    /// <param name="sortDescriptions">Adopts an externally owned sort collection in place of the view's own.</param>
+    public DataGridCollectionView(IEnumerable? source, Type? itemType = null, bool autoCreateItemProperties = true,
+        GroupDescriptionCollection? groupDescriptions = null, SortDescriptionCollection? sortDescriptions = null)
     {
         _tracker = new ItemChangeTracker(OnTrackedItemPropertyChanged);
         Source = source;
@@ -112,7 +115,20 @@ public sealed partial class DataGridCollectionView :
         ListenToProperties();
         EnsureStatsWired();
         _tracker.Reconcile(_allItems);
-        _ = GroupDescriptions;   // wire the collection before any consumer touches it
+        if (groupDescriptions is not null)
+        {
+            AdoptGroupDescriptions(groupDescriptions);   // wires the collection before any consumer touches it
+        }
+        else
+        {
+            _ = GroupDescriptions;
+        }
+
+        if (sortDescriptions is not null)
+        {
+            AdoptSortDescriptions(sortDescriptions);
+        }
+
         AttachSource();
     }
 
@@ -640,6 +656,19 @@ public sealed partial class DataGridCollectionView :
     public void Dispose()
     {
         DetachSource();
+
+        // Adopted (shared) collections outlive this view: the listeners must not regroup or
+        // re-sort a disposed view — and the delegates must not keep it alive.
+        if (_groupDescriptions is { } groups)
+        {
+            groups.CollectionChanged -= OnGroupDescriptionsChanged;
+        }
+
+        if (_sortDescriptions is { } sorts)
+        {
+            sorts.CollectionChanged -= OnSortDescriptionsChanged;
+        }
+
         _tracker.Dispose();
     }
 

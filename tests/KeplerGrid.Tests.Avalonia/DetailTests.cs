@@ -169,7 +169,9 @@ public class DetailTests
         ]);
         grid.DetailConfigurations.Add(new DetailConfiguration("Lines") { DetailHeight = 120 });
         grid.DetailConfigurations.Add(new DetailConfiguration("Tags") { DetailHeight = 90 });
-        var window = Host(grid);
+        var window = new Window { Width = 460, Height = 300, Content = grid };   // tall enough: both bands below the two config rows of the group-by tree
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
 
         var order = grid.View.OfType<TaggedRow>().First();
         grid.ExpandDetails(order);
@@ -531,5 +533,119 @@ public class DetailToggleTests
         Assert.All(orders, o => Assert.False(grid.IsDetailExpanded(o)));
         Assert.Equal(0, grid.CachedDetailGridCount);
         Assert.Empty(grid.Rows!.RealizedDetailRows);
+    }
+}
+
+// ---- The hierarchical group-by's band side -----------------------------------------------------
+
+public class DetailGroupingTests
+{
+    private static (KeplerGrid Grid, DetailConfiguration Configuration, Window Window) Host()
+    {
+        var grid = DetailTests.Grid();
+        var configuration = new DetailConfiguration("Lines") { DetailHeight = 130 };
+        configuration.Columns.Add(new Column { FieldName = "Product", Width = new GridLength(140) });
+        grid.DetailConfigurations.Add(configuration);
+        var window = new Window { Width = 460, Height = 400, Content = grid };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        return (grid, configuration, window);
+    }
+
+    [AvaloniaFact]
+    public void A_band_adopts_the_configurations_group_collection()
+    {
+        var (grid, configuration, _) = Host();
+        configuration.GroupDescriptions.Add(new GroupDescription("Product") { InitiallyExpanded = true });
+
+        var order = grid.View.OfType<DetailTests.Order>().First();
+        grid.ExpandDetails(order);
+        Dispatcher.UIThread.RunJobs();
+
+        var nested = grid.Rows!.RealizedDetailRows.Single().ChildGrid!;
+        Assert.Same(configuration.GroupDescriptions, nested.View.GroupDescriptions);   // shared, not copied
+        Assert.True(nested.View.IsGrouped);
+        Assert.NotEmpty(nested.View.RootGroup.Children);   // the bands open grouped
+        Assert.NotEmpty(nested.Rows!.RealizedGroupRows);
+    }
+
+    [AvaloniaFact]
+    public void Two_expanded_bands_share_the_levels()
+    {
+        var (grid, configuration, _) = Host();
+        configuration.GroupDescriptions.Add(new GroupDescription("Product"));
+
+        var orders = grid.View.OfType<DetailTests.Order>().Take(2).ToList();
+        grid.ExpandDetails(orders[0]);
+        grid.ExpandDetails(orders[1]);
+        Dispatcher.UIThread.RunJobs();
+
+        var bands = grid.Rows!.RealizedDetailRows.ToList();
+        Assert.Equal(2, bands.Count);
+        Assert.Same(configuration.GroupDescriptions, bands[0].ChildGrid!.View.GroupDescriptions);
+        Assert.Same(configuration.GroupDescriptions, bands[1].ChildGrid!.View.GroupDescriptions);
+
+        // A level added on the configuration reaches every live band at once.
+        configuration.GroupDescriptions.Add(new GroupDescription("Quantity"));
+        Dispatcher.UIThread.RunJobs();
+        Assert.All(bands, b => Assert.Equal(2, b.ChildGrid!.View.GroupDescriptions.Count));
+    }
+
+    [AvaloniaFact]
+    public void A_band_side_edit_lands_in_the_configuration()
+    {
+        var (grid, configuration, _) = Host();
+
+        var order = grid.View.OfType<DetailTests.Order>().First();
+        grid.ExpandDetails(order);
+        Dispatcher.UIThread.RunJobs();
+
+        // What the band's own group-by bar would do: edit the nested view's collection —
+        // which is the configuration's, so the master's tree sees it.
+        var nested = grid.Rows!.RealizedDetailRows.Single().ChildGrid!;
+        nested.View.GroupDescriptions.Add(new GroupDescription("Quantity"));
+
+        Assert.Equal(["Quantity"], configuration.GroupDescriptions.Select(d => d.PropertyName));
+        Assert.Same(configuration.GroupDescriptions, nested.View.GroupDescriptions);
+    }
+
+    [AvaloniaFact]
+    public void Collapse_and_reexpand_keeps_the_levels()
+    {
+        var (grid, configuration, _) = Host();
+        configuration.GroupDescriptions.Add(new GroupDescription("Product"));
+
+        var order = grid.View.OfType<DetailTests.Order>().First();
+        grid.ExpandDetails(order);
+        Dispatcher.UIThread.RunJobs();
+        grid.CollapseDetails(order);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(0, grid.CachedDetailGridCount);
+
+        grid.ExpandDetails(order);
+        Dispatcher.UIThread.RunJobs();
+
+        var nested = grid.Rows!.RealizedDetailRows.Single().ChildGrid!;
+        Assert.True(nested.View.IsGrouped);   // the configuration's collection survived the cycle
+        Assert.Single(nested.View.GroupDescriptions);
+    }
+
+    [AvaloniaFact]
+    public void A_disposed_band_does_not_regroup_from_the_shared_collection()
+    {
+        var (grid, configuration, _) = Host();
+
+        var order = grid.View.OfType<DetailTests.Order>().First();
+        grid.ExpandDetails(order);
+        Dispatcher.UIThread.RunJobs();
+        var nested = grid.Rows!.RealizedDetailRows.Single().ChildGrid!;
+        var regrouped = 0;
+        nested.View.GroupsChanged += (_, _) => regrouped++;
+
+        grid.CollapseDetails(order);   // disposes the nested view
+        Dispatcher.UIThread.RunJobs();
+        configuration.GroupDescriptions.Add(new GroupDescription("Quantity"));   // the shared collection keeps living
+
+        Assert.Equal(0, regrouped);   // the disposed view stayed out of it
     }
 }

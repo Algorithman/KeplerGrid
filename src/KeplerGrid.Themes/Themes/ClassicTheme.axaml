@@ -148,6 +148,11 @@
         <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
         <Setter Property="FontSize" Value="12" />
     </Style>
+    <Style Selector="TextBlock.kg-groupby-node-title">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicMutedTextBrush}" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Margin" Value="0,0,4,0" />
+    </Style>
 
     <!-- The pink filter row: borderless editors, a small ✕ per cell -->
     <Style Selector="kgc|FilterRowPresenter">

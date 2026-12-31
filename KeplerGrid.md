@@ -70,9 +70,9 @@ Items marked ★ are the ones which are highest priority for the Avalonia MVP.
 
 ## 6. Grouping ★
 
-- [ ] ★ Drag a column header into the group-by area to add a group level; placeholder text when empty
-- [ ] ★ Reorder group levels by dragging chips onto each other; remove a level by dragging the chip out of the area
-- [ ] ★ **Hierarchical group-by** (`HierarchicalGroupByControl`): the same drag operations work across master and nested detail levels, shown as a tree
+- [x] ★ Drag a column header into the group-by area to add a group level; placeholder text when empty
+- [x] ★ Reorder group levels by dragging chips onto each other; remove a level by dragging the chip out of the area
+- [x] ★ **Hierarchical group-by** (the group-by area as a tree): the root row serves the view's levels; one indented, titled row per visible detail configuration serves that relation's `DetailConfiguration.GroupDescriptions`, which every nested grid adopts as its own collection — chips drag within a row (reorder), onto another row (cross-context move), out of the area (remove), click sorts the field; header drops accept on the root row only
 - [ ] ★ Unlimited levels (`MaxGroupLevels` = −1 in app)
 - [ ] ★ Expand/collapse groups: toggle in group header, commands (`ExpandGroup`/`CollapseGroup`/`ToggleGroupExpansion`), `InitiallyExpanded` default per group config, cancelable `GroupExpanding`/`GroupCollapsing` events
 - [ ] ★ Group headers/footers fully customizable: `GroupConfiguration` (headers/footers templates, selectors per field name or per level), group value templates + string format, `DefaultGroupHeadersFootersType` (plain header / stat header / stat header with label / none)
@@ -214,7 +214,7 @@ Items marked ★ are the ones which are highest priority for the Avalonia MVP.
 ## 19. Drag & drop
 
 - [ ] ★ Column reorder by dragging headers — plain or animated (Tableflow: slide + rollback animations), drop-mark adorner with near/far orientation
-- [ ] ★ Drag header onto group-by area (hierarchical) to group
+- [x] ★ Drag header onto group-by area (hierarchical) to group
 - [ ] Drag column across the fixed-column splitter to fix/unfix it
 - [ ] `DragBehavior`: `DragDrop` (content leaves the grid) vs `Select` (drag = rubber-band selection)
 - [ ] Auto-scroll near edges during any drag (interval + threshold configurable)

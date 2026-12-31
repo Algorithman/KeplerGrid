@@ -59,9 +59,36 @@ public sealed partial class DataGridCollectionView
     private GroupDescriptionCollection CreateGroupDescriptions()
     {
         var collection = new GroupDescriptionCollection();
-        collection.CollectionChanged += (_, _) => RebuildGroups();
+        collection.CollectionChanged += OnGroupDescriptionsChanged;
         return collection;
     }
+
+    private void OnGroupDescriptionsChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildGroups();
+
+    /// <summary>
+    /// Adopts an externally owned collection as this view's grouping levels — the hierarchical
+    /// group-by shares a detail configuration's collection with every nested view, so an edit
+    /// from any side regroups all of them. Replaces a lazily created (or previously adopted)
+    /// collection; the old one's listener is unhooked.
+    /// </summary>
+    internal void AdoptGroupDescriptions(GroupDescriptionCollection collection)
+    {
+        if (_groupDescriptions is { } existing)
+        {
+            existing.CollectionChanged -= OnGroupDescriptionsChanged;
+        }
+
+        _groupDescriptions = collection;
+        GroupDescriptionsAdopted = true;
+        collection.CollectionChanged += OnGroupDescriptionsChanged;
+        if (collection.Count > 0)
+        {
+            RebuildGroups();   // the adopted levels take effect at once
+        }
+    }
+
+    /// <summary>Whether <see cref="GroupDescriptions"/> is an externally owned (shared) collection; the grid's mirror yields to it.</summary>
+    internal bool GroupDescriptionsAdopted { get; private set; }
 
     // ---- Construction -----------------------------------------------------------------------
 

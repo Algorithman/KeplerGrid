@@ -75,6 +75,20 @@ public class ThemeTests
 
     private static Color ColorOf(IBrush? brush) => Assert.IsAssignableFrom<ISolidColorBrush>(brush).Color;
 
+    /// <summary>Asserts the node-title style in <paramref name="theme"/>: the detail configuration's row title renders with the theme's size (all three themes restyle it).</summary>
+    private static void AssertNodeTitleStyled(string theme)
+    {
+        var grid = Grid(People());
+        grid.View.DetailDescriptions.Add(new PropertyDetailDescription("City"));
+        var configuration = new DetailConfiguration("City") { Title = "City detail" };
+        grid.DetailConfigurations.Add(configuration);
+        var window = Host(grid, theme);
+        var title = ((Visual)window.Content!).GetVisualDescendants().OfType<TextBlock>()
+            .Single(t => t.Classes.Contains("kg-groupby-node-title"));
+        Assert.Equal("City detail", title.Text);
+        Assert.Equal(11, title.FontSize);   // the theme's style reached the title (plain is ~12 inherited)
+    }
+
     // ---- The default theme (included by the test application) ---------------------------------
 
     [AvaloniaFact]
@@ -258,5 +272,23 @@ public class ThemeTests
         Assert.Equal(Color.FromArgb(0xFF, 0x00, 0x00, 0x00), Assert.IsType<SolidColorBrush>(cell.CurrentBorderBrush).Color);
         var box = Assert.IsType<TextBox>(KeplerGrid.FindEditorControl(cell));
         Assert.Equal(12, box.FontSize);
+    }
+
+    [AvaloniaFact]
+    public void The_default_theme_styles_the_groupby_node_title()
+    {
+        AssertNodeTitleStyled("DefaultTheme");
+    }
+
+    [AvaloniaFact]
+    public void The_classic_theme_styles_the_groupby_node_title()
+    {
+        AssertNodeTitleStyled("ClassicTheme");
+    }
+
+    [AvaloniaFact]
+    public void The_zune_theme_styles_the_groupby_node_title()
+    {
+        AssertNodeTitleStyled("ZuneTheme");
     }
 }

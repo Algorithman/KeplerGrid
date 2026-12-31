@@ -18,7 +18,7 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 **Sorting & grouping**
 - Multi-column sorting with sort index shown in headers (`MaxSortLevels`)
 - Drag column headers into the group-by area; reorder levels by dragging chips
-- Hierarchical group-by across master/detail levels *(TODO — Tier 3)*
+- Hierarchical group-by: the group-by area is a tree — the master's levels plus one row per detail relation; chips drag between rows to move a level across contexts (detail relations own their grouping, shared by every nested grid)
 - Expandable groups with customizable group headers and inline stats *(group footers: TODO)*
 
 **Filtering**
@@ -44,7 +44,7 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 
 ## Status
 
-🚧 Early development. **Tier 1 is done** — table view with recycling, fixed columns, multi-column sort, filter row, auto-filter, grouping, selection and currency, foreign-key display values, theming. **Tier 2 is complete** — the editing pipeline (triggers, type-to-edit, default editors by type, custom editors, commit timing, read-only layering, unbound/calculated columns — which sort and filter by their computed values), the insertion row (Default/Continuous modes, default seeding, empty-commit discard, `OverrideReadOnlyForInsertion`, opt-in Delete-key removal), validation (rules on grid and columns, `IDataErrorInfo`, restrictive vs. non-restrictive, cascade), the column chooser and header context menu, the advanced filter editor, clipboard copy and drag-out, search, the stats UI, settings persistence, scroll tips, item container styles and three themes. **Tier 3 is next** — master-detail, hierarchical group-by, CSV/Excel file export, printing, merged headers, cell spanning, card views; the feature list above marks what is not in yet.
+🚧 Early development. **Tier 1 is done** — table view with recycling, fixed columns, multi-column sort, filter row, auto-filter, grouping, selection and currency, foreign-key display values, theming. **Tier 2 is complete** — the editing pipeline (triggers, type-to-edit, default editors by type, custom editors, commit timing, read-only layering, unbound/calculated columns — which sort and filter by their computed values), the insertion row (Default/Continuous modes, default seeding, empty-commit discard, `OverrideReadOnlyForInsertion`, opt-in Delete-key removal), validation (rules on grid and columns, `IDataErrorInfo`, restrictive vs. non-restrictive, cascade), the column chooser and header context menu, the advanced filter editor, clipboard copy and drag-out, search, the stats UI, settings persistence, scroll tips, item container styles and three themes. **Master-detail (nested child grids, recursive) and the hierarchical group-by tree are done**; Tier 3 continues with CSV/Excel file export, printing, merged headers, cell spanning, card views; the feature list above marks what is not in yet.
 
 ### Insertion row
 

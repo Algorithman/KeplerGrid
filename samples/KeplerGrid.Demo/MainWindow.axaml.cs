@@ -113,6 +113,7 @@ public partial class MainWindow : Window
             var linesConfiguration = new DetailConfiguration("Lines") { Title = "Order lines", DetailHeight = 130 };
             linesConfiguration.Columns.Add(new Column { FieldName = "Product", Width = new GridLength(200) });
             linesConfiguration.Columns.Add(new Column { FieldName = "Quantity", Width = new GridLength(90) });
+            linesConfiguration.GroupDescriptions.Add(new GroupDescription("Product") { InitiallyExpanded = true });
             Grid.DetailConfigurations.Add(linesConfiguration);
         }
         else
@@ -129,6 +130,7 @@ public partial class MainWindow : Window
             certificationsConfiguration.Columns.Add(new Column { FieldName = "Name", Width = new GridLength(160) });
             certificationsConfiguration.Columns.Add(new Column { FieldName = "IssuedBy", Title = "Issued by", Width = new GridLength(140) });
             certificationsConfiguration.Columns.Add(new Column { FieldName = "Year", Width = new GridLength(70) });
+            certificationsConfiguration.GroupDescriptions.Add(new GroupDescription("Name") { InitiallyExpanded = true });
             Grid.DetailConfigurations.Add(certificationsConfiguration);
 
             // Greet the user with one detail already expanded, so master-detail is visible at

@@ -1997,6 +1997,7 @@ public partial class KeplerGrid : TemplatedControl
         {
             _groupByArea.Columns = Columns;
             _groupByArea.View = _view;
+            _groupByArea.DetailConfigurations = _detailConfigurations;
         }
 
         if (_headersPresenter is not null)
@@ -2188,7 +2189,31 @@ public partial class KeplerGrid : TemplatedControl
         HookEditNotifications(_view);
         _view.AutoFilterMode = AutoFilterMode;
         _view.MaxGroupLevels = MaxGroupLevels;
-        PushGroupDescriptions();   // the guarded overload: the mirror holds off
+        if (_view.GroupDescriptionsAdopted)
+        {
+            // The view owns a shared grouping collection (a detail configuration's, adopted by
+            // the nested grids of the hierarchical group-by): the grid's mirror yields to it
+            // once — pushing the mirror would wipe the shared levels — and follows it through
+            // the view-changed hook from here on.
+            _syncingDescriptions = true;
+            try
+            {
+                _groupDescriptions.Clear();
+                foreach (var description in _view.GroupDescriptions)
+                {
+                    _groupDescriptions.Add(description);
+                }
+            }
+            finally
+            {
+                _syncingDescriptions = false;
+            }
+        }
+        else
+        {
+            PushGroupDescriptions();   // the guarded overload: the mirror holds off
+        }
+
         SynchronizeDetailConfigurations();
         RecomputeStats();
         HookSortNotifications(_view);

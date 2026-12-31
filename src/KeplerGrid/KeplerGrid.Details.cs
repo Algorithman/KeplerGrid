@@ -309,7 +309,16 @@ public partial class KeplerGrid
     {
         var description = _view.DetailDescriptions[configuration.RelationName];
         var details = description?.GetDetailsForParentItem(item);
-        var childView = new DataGridCollectionView(details ?? Enumerable.Empty<object>(), null, description is null || description.AutoCreateItemProperties);
+        // The relation's grouping and sort are the configuration's own collections (the
+        // hierarchical group-by edits them, the master's group-by tree shows them): every
+        // nested grid adopts the very instances, so a level added from any side groups all
+        // of them.
+        var childView = new DataGridCollectionView(
+            details ?? Enumerable.Empty<object>(),
+            null,
+            description is null || description.AutoCreateItemProperties,
+            configuration.GroupDescriptions,
+            configuration.SortDescriptions);
         if (description is { ItemProperties: { } explicitProperties })
         {
             childView.ItemProperties.Clear();

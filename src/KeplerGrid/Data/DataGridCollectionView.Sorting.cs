@@ -73,6 +73,27 @@ public sealed partial class DataGridCollectionView
         return collection;
     }
 
+    /// <summary>
+    /// Adopts an externally owned collection as this view's sort — the shared-ownership seam
+    /// of the hierarchical group-by (a detail configuration's collection feeds every nested
+    /// view). Replaces a lazily created (or previously adopted) collection; the old one's
+    /// listener is unhooked.
+    /// </summary>
+    internal void AdoptSortDescriptions(SortDescriptionCollection collection)
+    {
+        if (_sortDescriptions is { } existing)
+        {
+            existing.CollectionChanged -= OnSortDescriptionsChanged;
+        }
+
+        _sortDescriptions = collection;
+        collection.CollectionChanged += OnSortDescriptionsChanged;
+        if (collection.Count > 0)
+        {
+            OnSortDescriptionsChanged(collection, new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        }
+    }
+
     private void OnSortDescriptionsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         _sortIndex = new SortIndexMap(SortDescriptions);

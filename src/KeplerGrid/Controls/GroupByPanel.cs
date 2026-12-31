@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Linq;
 using Avalonia;
@@ -12,13 +13,18 @@ using KeplerGrid.Data;
 namespace KeplerGrid.Controls;
 
 /// <summary>
-/// The group-by area at the top of the fixed header stack: a chip per grouping level over a
-/// placeholder ("drag a column header here to group"). The header strip reports its header
-/// drags to the grid, which relays them here — dragging a header onto the area groups by it,
-/// at the chip boundary the pointer is over. Chips drag within the area to reorder their
-/// level, drag out of it to remove the level, and a plain click toggles the level's field sort
-/// like a header click. The view's <see cref="DataGridCollectionView.MaxGroupLevels"/> caps
-/// the levels; additions beyond it are refused like every other edit.
+/// The group-by area at the top of the fixed header stack — hierarchical since the
+/// master-detail milestone: a row of level chips per grouping context. The root row serves the
+/// view's group descriptions; below it, one indented row per visible detail configuration
+/// (recursively) serves that relation's <see cref="DetailConfiguration.GroupDescriptions"/>,
+/// titled with the configuration's title. A header drag groups when dropped on the root row
+/// only (the strip falls back to reordering over detail rows — detail grouping starts in the
+/// band's own bar). Chips drag within their row to reorder their level, onto another row to
+/// move the level across contexts, out of the area to remove it, and a plain click toggles the
+/// level's field sort like a header click. The view's
+/// <see cref="DataGridCollectionView.MaxGroupLevels"/> caps the root's levels; each
+/// configuration's collection caps its own. Edits on a configuration's collection flow in from
+/// the bands (the nested grids share the very collection) and rebuild the rows live.
 /// </summary>
 public class GroupByPanel : Panel
 {
@@ -27,6 +33,9 @@ public class GroupByPanel : Panel
 
     /// <summary>The drop mark's width.</summary>
     public const double DropMarkWidth = 2;
+
+    /// <summary>The indent per detail level, matching the group rows.</summary>
+    public const double IndentWidth = 16;
 
     private const double ChipHeight = 22;
 
@@ -91,7 +100,23 @@ public class GroupByPanel : Panel
         set => SetValue(DropMarkBrushProperty, value);
     }
 
-    private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 2, 2, 0), Classes = { "kg-groupby-chips" } };
+    /// <summary>One grouping context of the tree: the root's view, or a detail configuration.</summary>
+    private sealed class GroupNode
+    {
+        public required bool IsRoot { get; init; }
+        public required int Level { get; init; }
+        public required string? Title { get; init; }
+        /// <summary>The relation behind the node; <see langword="null"/> on the root.</summary>
+        public required string? RelationName { get; init; }
+        public required ColumnCollection? Columns { get; init; }
+        public required GroupDescriptionCollection Descriptions { get; init; }
+        /// <summary><see langword="null"/> on the root: its chip clicks sort through the view's ToggleSort (full cycle and events).</summary>
+        public required SortDescriptionCollection? Sorts { get; init; }
+        public StackPanel Row { get; set; } = null!;
+        public StackPanel Chips { get; set; } = null!;
+    }
+
+    private readonly StackPanel _rows = new() { Margin = new Thickness(2, 2, 2, 0), Classes = { "kg-groupby-rows" } };
     private readonly TextBlock _placeholder = new()
     {
         Text = "Drag a column header here to group",
@@ -103,6 +128,9 @@ public class GroupByPanel : Panel
     private readonly Border _dropMark = new()
     {
         Width = DropMarkWidth,
+        // A sized element in a Stretch slot centers itself in Avalonia — without Left, the
+        // mark paints mid-panel instead of at its margin offset.
+        HorizontalAlignment = HorizontalAlignment.Left,
         IsVisible = false,
         IsHitTestVisible = false,
         Classes = { "kg-groupby-dropmark" },
@@ -110,18 +138,22 @@ public class GroupByPanel : Panel
 
     private DataGridCollectionView? _view;
     private ColumnCollection? _columns;
+    private DetailConfigurationCollection? _configurations;
     private INotifyCollectionChanged? _descriptionsHooked;
+    private INotifyCollectionChanged? _configurationsHooked;
+    private readonly List<INotifyCollectionChanged> _nodeCollectionsHooked = new();
+    private List<GroupNode> _nodes = new();
     private Border? _dragChip;
+    private GroupNode? _dragNode;
     private GroupDescription? _dragDescription;
     private bool _dragging;
     private Point _dragOrigin;
+    private GroupNode? _dropNode;
     private int _dropIndex;
 
     public GroupByPanel()
     {
-        _dropMark.Background = DropMarkBrush;
-        Children.Add(_chips);
-        Children.Add(_placeholder);
+        Children.Add(_rows);
         Children.Add(_dropMark);
     }
 
@@ -132,7 +164,7 @@ public class GroupByPanel : Panel
         if (change.Property == ChipBackgroundProperty || change.Property == ChipBorderBrushProperty
             || change.Property == ChipBorderThicknessProperty || change.Property == ChipCornerRadiusProperty)
         {
-            foreach (var chip in _chips.Children.OfType<Border>())
+            foreach (var chip in _nodes.SelectMany(n => n.Chips.Children).OfType<Border>())
             {
                 ApplyChipChrome(chip);
             }
@@ -152,7 +184,7 @@ public class GroupByPanel : Panel
         chip.CornerRadius = ChipCornerRadius;
     }
 
-    /// <summary>The view whose group levels the chips render; set by the grid.</summary>
+    /// <summary>The view whose group levels the root row renders; set by the grid.</summary>
     public DataGridCollectionView? View
     {
         get => _view;
@@ -193,46 +225,185 @@ public class GroupByPanel : Panel
         }
     }
 
-    private void OnDescriptionsChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildChips();
-
-    /// <summary>Whether the placeholder is showing (no grouping levels).</summary>
-    public bool PlaceholderVisible => _placeholder.IsVisible;
-
-    /// <summary>The level chips, in display order (for tests and tooling).</summary>
-    internal IReadOnlyList<Border> Chips => _chips.Children.OfType<Border>().ToList();
-
-    /// <summary>The display title for a level's field: the column's title, else the property's, else the field name.</summary>
-    private string TitleOf(string propertyName)
+    /// <summary>
+    /// The detail configurations whose visible, recursive set forms the rows below the root;
+    /// set by the grid. A configuration's own GroupDescriptions changes (from the bands, which
+    /// share the collection) also rebuild — the hook rides the rebuild.
+    /// </summary>
+    public DetailConfigurationCollection? DetailConfigurations
     {
-        var column = _columns is not null && !string.IsNullOrEmpty(propertyName) ? _columns[propertyName] : null;
-        return column?.EffectiveTitle ?? propertyName;
+        get => _configurations;
+        set
+        {
+            if (ReferenceEquals(_configurations, value))
+            {
+                return;
+            }
+
+            if (_configurationsHooked is not null)
+            {
+                _configurationsHooked.CollectionChanged -= OnConfigurationsChanged;
+            }
+
+            _configurations = value;
+            _configurationsHooked = value;
+            if (_configurationsHooked is not null)
+            {
+                _configurationsHooked.CollectionChanged += OnConfigurationsChanged;
+            }
+
+            RebuildChips();
+        }
     }
 
-    /// <summary>Rebuilds the chips from the view's group descriptions.</summary>
+    private void OnDescriptionsChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildChips();
+
+    private void OnConfigurationsChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildChips();
+
+    private void OnNodeCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => RebuildChips();
+
+    /// <summary>Whether the root row's placeholder is showing (no grouping levels on the view).</summary>
+    public bool PlaceholderVisible => _placeholder.IsVisible;
+
+    /// <summary>The root row's level chips, in display order (for tests and tooling).</summary>
+    internal IReadOnlyList<Border> Chips => RootNode()?.Chips.Children.OfType<Border>().ToList() ?? new List<Border>();
+
+    /// <summary>A relation row's level chips, in display order; the root row is <see cref="string.Empty"/> (for tests).</summary>
+    internal IReadOnlyList<Border> ChipsOf(string relationName) =>
+        _nodes.FirstOrDefault(n => n.IsRoot ? relationName.Length == 0 : string.Equals(n.RelationName, relationName, StringComparison.OrdinalIgnoreCase))
+            ?.Chips.Children.OfType<Border>().ToList() ?? new List<Border>();
+
+    /// <summary>The tree's rows: root first, then each visible configuration recursively (for tests).</summary>
+    internal System.Collections.Generic.IReadOnlyList<(bool IsRoot, int Level, string? Title, int ChipCount)> Nodes =>
+        _nodes.Select(n => (n.IsRoot, n.Level, n.Title, n.Chips.Children.OfType<Border>().Count())).ToList();
+
+    /// <summary>The row the drag currently previews, and the chip boundary it marks (for tests).</summary>
+    internal (string? Relation, int Index)? ActiveDrop =>
+        _dropNode is null ? null : (_dropNode.RelationName, _dropIndex);
+
+    internal Thickness DropMarkMargin => _dropMark.Margin;
+
+    /// <summary>The mark's arranged position in panel coordinates (for tests: the margin alone lies when alignment centers the element).</summary>
+    internal Rect DropMarkBounds => _dropMark.Bounds;
+
+    private GroupNode? RootNode() => _nodes.FirstOrDefault(n => n.IsRoot);
+
+    /// <summary>Rebuilds the tree's rows from the view, the configurations and their collections.</summary>
     private void RebuildChips()
     {
-        _chips.Children.Clear();
-
-        if (_view is null)
+        // The placeholder moves to the fresh root row on every rebuild: detach it from the
+        // discarded one first (a control can hold only one visual parent).
+        if (_placeholder.Parent is Panel holder)
         {
-            return;
+            holder.Children.Remove(_placeholder);
         }
 
-        foreach (var description in _view.GroupDescriptions)
+        foreach (var hooked in _nodeCollectionsHooked)
         {
-            _chips.Children.Add(CreateChip(description));
+            hooked.CollectionChanged -= OnNodeCollectionChanged;
         }
 
-        _placeholder.IsVisible = _view.GroupDescriptions.Count == 0;
+        _nodeCollectionsHooked.Clear();
+        _rows.Children.Clear();
+        _nodes = new List<GroupNode>();
+
+        if (_view is not null)
+        {
+            var root = new GroupNode
+            {
+                IsRoot = true,
+                Level = 0,
+                Title = null,
+                RelationName = null,
+                Columns = _columns,
+                Descriptions = _view.GroupDescriptions,
+                Sorts = null,
+            };
+            BuildRow(root);
+            _nodes.Add(root);
+            if (_configurations is not null)
+            {
+                AppendConfigurationRows(_configurations, level: 1);
+            }
+        }
+
+        _placeholder.IsVisible = (_view?.GroupDescriptions.Count ?? 0) == 0;
         InvalidateMeasure();
     }
 
+    private void AppendConfigurationRows(DetailConfigurationCollection configurations, int level)
+    {
+        foreach (var configuration in configurations)
+        {
+            if (!configuration.Visible)
+            {
+                continue;
+            }
+
+            var node = new GroupNode
+            {
+                IsRoot = false,
+                Level = level,
+                Title = configuration.Title ?? configuration.RelationName,
+                RelationName = configuration.RelationName,
+                Columns = configuration.Columns,
+                Descriptions = configuration.GroupDescriptions,
+                Sorts = configuration.SortDescriptions,
+            };
+            BuildRow(node);
+            _nodes.Add(node);
+            AppendConfigurationRows(configuration.DetailConfigurations, level + 1);
+        }
+    }
+
+    /// <summary>Builds one row (indent, optional title, chips) and hooks its collection for live rebuilds.</summary>
+    private void BuildRow(GroupNode node)
+    {
+        var chips = new StackPanel { Orientation = Orientation.Horizontal, Classes = { "kg-groupby-chips" } };
+        foreach (var description in node.Descriptions)
+        {
+            chips.Children.Add(CreateChip(node, description));
+        }
+
+        node.Chips = chips;
+        node.Descriptions.CollectionChanged += OnNodeCollectionChanged;
+        _nodeCollectionsHooked.Add(node.Descriptions);
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Classes = { "kg-groupby-row" } };
+        if (node.Level > 0)
+        {
+            row.Children.Add(new Border { Width = node.Level * IndentWidth });
+        }
+
+        if (node.Title is not null)
+        {
+            // A detail row shows its title whether or not it has chips: the muted title is the
+            // discovery affordance for the level's grouping context.
+            row.Children.Add(new TextBlock
+            {
+                Text = node.Title,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 4, 0),
+                Classes = { "kg-groupby-node-title" },
+            });
+        }
+
+        if (node.IsRoot)
+        {
+            chips.Children.Add(_placeholder);   // the placeholder flows after the root's chips
+        }
+
+        row.Children.Add(chips);
+        node.Row = row;
+        _rows.Children.Add(row);
+    }
+
     /// <summary>Builds one level chip: the field title and a remove button.</summary>
-    private Border CreateChip(GroupDescription description)
+    private Border CreateChip(GroupNode node, GroupDescription description)
     {
         var label = new TextBlock
         {
-            Text = TitleOf(description.PropertyName),
+            Text = TitleOf(node, description.PropertyName),
             VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(6, 0, 0, 0),
             Classes = { "kg-chip-title" },
@@ -262,7 +433,7 @@ public class GroupByPanel : Panel
 
         remove.Click += (_, e) =>
         {
-            RemoveLevel(description);
+            RemoveLevel(node, description);
             e.Handled = true;
         };
 
@@ -274,6 +445,7 @@ public class GroupByPanel : Panel
             }
 
             _dragChip = chip;
+            _dragNode = node;
             _dragDescription = description;
             _dragOrigin = e.GetPosition(this);
             e.Pointer.Capture(chip);
@@ -282,7 +454,7 @@ public class GroupByPanel : Panel
 
         chip.PointerMoved += (_, e) =>
         {
-            if (!ReferenceEquals(_dragChip, chip) || _dragDescription is null)
+            if (!ReferenceEquals(_dragChip, chip) || _dragNode is null || _dragDescription is null)
             {
                 return;
             }
@@ -304,30 +476,41 @@ public class GroupByPanel : Panel
 
         chip.PointerReleased += (_, e) =>
         {
-            if (!ReferenceEquals(_dragChip, chip))
+            if (!ReferenceEquals(_dragChip, chip) || _dragNode is null)
             {
                 return;
             }
 
+            var sourceNode = _dragNode;
             var description = _dragDescription;
             var wasDragging = _dragging;
             var position = e.GetPosition(this);
+            var dropNode = _dropNode;
+            var dropIndex = _dropIndex;
             EndChipDrag();
 
             if (!wasDragging || description is null)
             {
                 // A plain click toggles the level's field sort, like a header click.
-                _view?.ToggleSort(description?.PropertyName ?? string.Empty);
+                ToggleSort(sourceNode, description?.PropertyName ?? string.Empty);
                 return;
             }
 
-            if (IsInside(position))
+            if (!IsInside(position))
             {
-                MoveLevel(description, _dropIndex);
+                RemoveLevel(sourceNode, description!);   // dragged out of the area
+            }
+            else if (dropNode is null)
+            {
+                // over a gap between rows: nothing to do
+            }
+            else if (ReferenceEquals(dropNode, sourceNode))
+            {
+                MoveLevel(sourceNode, description!, dropIndex);
             }
             else
             {
-                RemoveLevel(description);   // dragged out of the area
+                MoveAcross(sourceNode, dropNode, description!, dropIndex);
             }
 
             e.Handled = true;
@@ -341,65 +524,138 @@ public class GroupByPanel : Panel
     private void EndChipDrag()
     {
         _dragChip = null;
+        _dragNode = null;
         _dragDescription = null;
         _dragging = false;
+        _dropNode = null;
         _dropMark.IsVisible = false;
     }
 
     private bool IsInside(Point position) =>
         position.X >= 0 && position.Y >= 0 && position.X <= Bounds.Width && position.Y <= Bounds.Height;
 
-    /// <summary>The chip boundary the pointer sits behind (first half before it, second half after it).</summary>
-    private int GetDropIndex(Point position)
+    /// <summary>The display title for a level's field: the node's column's title, else the property's, else the field name.</summary>
+    private string TitleOf(GroupNode node, string propertyName)
     {
-        for (var i = 0; i < _chips.Children.Count; i++)
+        var columns = node.Columns ?? _columns;
+        var column = columns is not null && !string.IsNullOrEmpty(propertyName) ? columns[propertyName] : null;
+        return column?.EffectiveTitle ?? propertyName;
+    }
+
+    /// <summary>
+    /// The row the pointer is over, with the point re-expressed in the row's coordinates —
+    /// <see langword="null"/> when the pointer is between rows or outside them.
+    /// </summary>
+    private (GroupNode Node, Point RowLocal)? NodeAt(Point position)
+    {
+        foreach (var node in _nodes)
         {
-            var chip = (Border)_chips.Children[i];
+            var origin = node.Row.TranslatePoint(new Point(0, 0), this);
+            if (origin is { } rowOrigin
+                && position.Y >= rowOrigin.Y && position.Y <= rowOrigin.Y + node.Row.Bounds.Height
+                && position.X >= 0 && position.X <= Bounds.Width)
+            {
+                return (node, new Point(position.X - rowOrigin.X, position.Y - rowOrigin.Y));
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The chip boundary the pointer sits behind (first half before it, second half after it).
+    /// Chip bounds are chips-panel-relative while the pointer arrives row-relative — cross the
+    /// indent + title offset once, or every boundary on a titled row skews right by it.
+    /// </summary>
+    private int GetDropIndex(GroupNode node, Point rowLocal)
+    {
+        var chipsLocal = rowLocal.X - node.Chips.Bounds.X;
+        for (var i = 0; i < node.Chips.Children.Count; i++)
+        {
+            if (node.Chips.Children[i] is not Border chip)
+            {
+                continue;
+            }
+
             var x = chip.Bounds.X + chip.Bounds.Width / 2;
-            if (position.X < x)
+            if (chipsLocal < x)
             {
                 return i;
             }
         }
 
-        return _chips.Children.Count;
+        return node.Chips.Children.OfType<Border>().Count();
     }
 
     private void UpdateDropMark(Point position)
     {
-        if (_chips.Children.Count == 0)
+        var hit = NodeAt(position);
+        if (hit is not { } target)
         {
+            _dropNode = null;
             _dropMark.IsVisible = false;
             return;
         }
 
-        _dropIndex = Math.Clamp(GetDropIndex(position), 0, _chips.Children.Count);
-        var x = _dropIndex == 0
-            ? 2
-            : ((Border)_chips.Children[Math.Min(_dropIndex, _chips.Children.Count) - 1]).Bounds.Right + 2;
-        _dropMark.Margin = new Thickness(x, 2, 0, 2);
+        var chips = target.Node.Chips.Children.OfType<Border>().ToList();
+        _dropNode = target.Node;
+        _dropIndex = Math.Clamp(GetDropIndex(target.Node, target.RowLocal), 0, chips.Count);
+        var chipsX = target.Node.Chips.Bounds.X;   // the chips sit after the indent and title
+        var x = _dropIndex == 0 || chips.Count == 0
+            ? chipsX + 2
+            : chipsX + chips[Math.Min(_dropIndex, chips.Count) - 1].Bounds.Right + 2;
+        var rowOrigin = target.Node.Row.TranslatePoint(new Point(0, 0), this) ?? default;
+        _dropMark.Margin = new Thickness(rowOrigin.X + x, rowOrigin.Y + 2, 0, 2);
         _dropMark.IsVisible = true;
     }
 
-    /// <summary>Removes a grouping level.</summary>
-    private void RemoveLevel(GroupDescription description)
+    /// <summary>Toggles the level's field sort: the root through the view (full cycle and events), a detail through its configuration's sort.</summary>
+    private void ToggleSort(GroupNode node, string propertyName)
     {
-        var index = _view?.GroupDescriptions.IndexOf(description) ?? -1;
-        if (index >= 0)
+        if (node.Sorts is null)
         {
-            _view!.GroupDescriptions.RemoveAt(index);
-        }
-    }
-
-    /// <summary>Moves a grouping level to <paramref name="index"/> in the visible order.</summary>
-    private void MoveLevel(GroupDescription description, int index)
-    {
-        var descriptions = _view?.GroupDescriptions;
-        if (descriptions is null)
-        {
+            _view?.ToggleSort(propertyName);
             return;
         }
 
+        var current = node.Sorts.FirstOrDefault(d =>
+            string.Equals(d.PropertyName, propertyName, StringComparison.OrdinalIgnoreCase));
+        var direction = current?.Direction ?? SortDirection.None;
+        var next = direction switch
+        {
+            SortDirection.None => SortDirection.Ascending,
+            SortDirection.Ascending => SortDirection.Descending,
+            _ => SortDirection.None,
+        };
+
+        if (next == SortDirection.None && current is not null)
+        {
+            node.Sorts.Remove(current);
+        }
+        else if (current is not null)
+        {
+            node.Sorts[node.Sorts.IndexOf(current)] = new SortDescription(propertyName, next);
+        }
+        else if (next != SortDirection.None)
+        {
+            node.Sorts.Add(new SortDescription(propertyName, next));
+        }
+    }
+
+    /// <summary>Removes a grouping level from its node's collection.</summary>
+    private void RemoveLevel(GroupNode node, GroupDescription description)
+    {
+        var index = node.Descriptions.IndexOf(description);
+        if (index >= 0)
+        {
+            node.Descriptions.RemoveAt(index);
+        }
+    }
+
+    /// <summary>Moves a grouping level to <paramref name="index"/> within its own node.</summary>
+    private void MoveLevel(GroupNode node, GroupDescription description, int index)
+    {
+        var descriptions = node.Descriptions;
         var current = descriptions.IndexOf(description);
         if (current < 0)
         {
@@ -413,11 +669,37 @@ public class GroupByPanel : Panel
         }
     }
 
+    /// <summary>
+    /// Moves a level from one context to another: the same description instance leaves the
+    /// source's collection and joins the target's (a relation's levels cannot duplicate across
+    /// contexts, so no collision arises). A full target (its MaxLevels) refuses and the chip
+    /// stays where it was.
+    /// </summary>
+    private void MoveAcross(GroupNode source, GroupNode target, GroupDescription description, int index)
+    {
+        var cap = target.Descriptions.MaxLevels;
+        if (cap >= 0 && target.Descriptions.Count >= cap)
+        {
+            return;
+        }
+
+        var current = source.Descriptions.IndexOf(description);
+        if (current < 0)
+        {
+            return;
+        }
+
+        source.Descriptions.RemoveAt(current);
+        target.Descriptions.Insert(Math.Clamp(index, 0, target.Descriptions.Count), description);
+    }
+
     // ---- Header drag drop target ---------------------------------------------------------------
 
     /// <summary>
-    /// The header strip asks whether its drag is over this area: the drop mark previews the
-    /// insertion position and the answer tells the strip to suppress its own reorder mark.
+    /// The header strip asks whether its drag is over this area's <b>root row</b>: the drop
+    /// mark previews the insertion position and the answer tells the strip to suppress its own
+    /// reorder mark. Detail rows reject — the strip falls back to column reordering (detail
+    /// grouping starts in the band's own bar).
     /// </summary>
     public bool PreviewHeaderDrop(Column column, Control source, Point pointInSource)
     {
@@ -428,14 +710,20 @@ public class GroupByPanel : Panel
             return false;
         }
 
+        if (NodeAt(local) is not { } hit || !hit.Node.IsRoot)
+        {
+            ClearHeaderDropMark();
+            return false;
+        }
+
         UpdateDropMark(local);
         return true;
     }
 
     /// <summary>
-    /// The header strip asks whether its drag was dropped onto this area: grouping by the
-    /// column begins (or its existing level moves) at the marked boundary, and the strip skips
-    /// its own reorder.
+    /// The header strip asks whether its drag was dropped onto this area's root row: grouping
+    /// by the column begins (or its existing level moves) at the marked boundary, and the strip
+    /// skips its own reorder. A drop over a detail row is refused for the same reason.
     /// </summary>
     public bool TryDropHeader(Column column, Control source, Point pointInSource)
     {
@@ -446,8 +734,13 @@ public class GroupByPanel : Panel
             return false;
         }
 
-        var descriptions = _view.GroupDescriptions;
-        var dropIndex = Math.Clamp(GetDropIndex(local), 0, descriptions.Count);
+        if (NodeAt(local) is not { } hit || !hit.Node.IsRoot)
+        {
+            return false;
+        }
+
+        var descriptions = hit.Node.Descriptions;
+        var dropIndex = Math.Clamp(GetDropIndex(hit.Node, hit.RowLocal), 0, descriptions.Count);
 
         var existing = descriptions.FirstOrDefault(d =>
             string.Equals(d.PropertyName, column.FieldName, StringComparison.OrdinalIgnoreCase));
@@ -463,7 +756,7 @@ public class GroupByPanel : Panel
             return true;
         }
 
-        if (_view.GroupDescriptions.MaxLevels < 0 || descriptions.Count < _view.GroupDescriptions.MaxLevels)
+        if (descriptions.MaxLevels < 0 || descriptions.Count < descriptions.MaxLevels)
         {
             descriptions.Insert(dropIndex, new GroupDescription(column.FieldName!));
         }

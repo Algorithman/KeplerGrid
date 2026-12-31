@@ -36,6 +36,17 @@ public sealed class DetailConfiguration
     /// <summary>The detail's own column set.</summary>
     public ColumnCollection Columns { get; } = new();
 
+    /// <summary>
+    /// The relation's grouping levels, outermost first. Every nested grid of this relation
+    /// adopts this very collection, so a level added here (or from any band's own group-by
+    /// bar) groups all of them — and the master grid's hierarchical group-by shows the same
+    /// levels live.
+    /// </summary>
+    public GroupDescriptionCollection GroupDescriptions { get; } = new();
+
+    /// <summary>The relation's sort, shared by every nested grid of this relation; a detail chip's click toggles here.</summary>
+    public SortDescriptionCollection SortDescriptions { get; } = new();
+
     /// <summary>The detail relations of the children — recursive nesting.</summary>
     public DetailConfigurationCollection DetailConfigurations { get; } = new();
 

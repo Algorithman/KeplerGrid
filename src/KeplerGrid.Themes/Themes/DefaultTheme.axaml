@@ -127,6 +127,11 @@
         <Setter Property="ChipBorderBrush" Value="{DynamicResource KeplerGridChipBorderBrush}" />
         <Setter Property="DropMarkBrush" Value="{DynamicResource KeplerGridDropMarkBrush}" />
     </Style>
+    <Style Selector="TextBlock.kg-groupby-node-title">
+        <Setter Property="Opacity" Value="0.7" />
+        <Setter Property="FontSize" Value="11" />
+        <Setter Property="Margin" Value="0,0,4,0" />
+    </Style>
     <Style Selector="kgc|GroupRowContainer">
         <Setter Property="Background" Value="{DynamicResource KeplerGridGroupHeaderBackgroundBrush}" />
         <Setter Property="MarkerBorderBrush" Value="{DynamicResource KeplerGridMarkerBorderBrush}" />

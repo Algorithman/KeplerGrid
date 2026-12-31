@@ -41,7 +41,9 @@ public enum RowKind
     /// <summary>The grid's insertion row: a blank placeholder for creating a new item, not backed by a view item.</summary>
     InsertionRow,
     /// <summary>A detail band: hosts a nested grid under an expanded master row. Injected by the grid into the walk — the view never produces it.</summary>
-    DetailBand
+    DetailBand,
+    /// <summary>A flattened detail item: a child row rendered inline under its expanded master (flattened-tree mode). Its item belongs to the relation, not the view. Injected by the grid into the walk.</summary>
+    DetailItem
 }
 
 /// <summary>One row of the flattened display walk: an item, or a group header/footer.</summary>

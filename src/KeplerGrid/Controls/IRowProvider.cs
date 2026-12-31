@@ -62,4 +62,21 @@ public interface IRowProvider
     /// assigned; recycled containers are re-hosted every realize.
     /// </summary>
     void BindDetailRow(DetailBandContainer container, int index);
+
+    /// <summary>
+    /// The per-row column layout of row <paramref name="index"/>, or <see langword="null"/>
+    /// when the row uses the presenter's own layout (every master row does). Flattened detail
+    /// rows return their configuration's derived layout: the master slots with each mapped
+    /// detail column substituted at the same x/width, unmapped slots dropped.
+    /// </summary>
+    RowLayout? GetRowLayout(int index) => null;
+
+    /// <summary>
+    /// The presenter pushes its freshly computed master layout at the start of each measure
+    /// pass; derivations derive from it per pass and are never cached across passes (the slot
+    /// list itself is re-allocated every pass).
+    /// </summary>
+    void UpdateColumnLayout(IReadOnlyList<ColumnSlot> slots, IReadOnlyList<int> visibleIndexes, int fixedCount, double fixedWidth, double columnsWidth)
+    {
+    }
 }

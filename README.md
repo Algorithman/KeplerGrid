@@ -19,6 +19,7 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 - Multi-column sorting with sort index shown in headers (`MaxSortLevels`)
 - Drag column headers into the group-by area; reorder levels by dragging chips
 - Hierarchical group-by: the group-by area is a tree — the master's levels plus one row per detail relation; chips drag between rows to move a level across contexts (detail relations own their grouping, shared by every nested grid)
+- Flattened tree mode: `MasterDetailLayout = Flatten` renders the children as inline rows under their master — each cell at the mapped master column's position (field-name mapping; unmapped strips stay empty), the relation's sort first with the master's sort as the secondary, and the keyboard currency walking onto child rows
 - Expandable groups with customizable group headers and inline stats *(group footers: TODO)*
 
 **Filtering**

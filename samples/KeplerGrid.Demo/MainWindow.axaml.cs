@@ -363,6 +363,16 @@ public partial class MainWindow : Window
         Grid.AllowDetailToggle = DetailCheck.IsChecked == true;
     }
 
+    /// <summary>
+    /// Switches the detail rendering: flattened (children as inline rows under their master,
+    /// cells mapped onto the master columns by field name, the keyboard walks onto them) or
+    /// nested child grids in bands. The expansion state survives the switch.
+    /// </summary>
+    private void OnFlattenChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        Grid.MasterDetailLayout = FlattenCheck.IsChecked == true
+            ? MasterDetailLayoutMode.Flatten
+            : MasterDetailLayoutMode.Nested;
+
     // ---- Themes -------------------------------------------------------------------------------
     //
     // The grid's look is a StyleInclude: KeplerGrid.Themes ships the default look (light/dark)
@@ -568,6 +578,9 @@ public class OrderRow
         {
             Lines.Add(new OrderLine
             {
+                // The denormalized customer maps the line onto the master's Customer column in
+                // the flattened layout (cells land on the master columns by field name).
+                Customer = Customer,
                 Product = DemoProducts[random.Next(DemoProducts.Length)],
                 Quantity = 1 + random.Next(9),
             });
@@ -581,6 +594,8 @@ public class OrderRow
 /// <summary>A detail row of the orders showcase.</summary>
 public class OrderLine
 {
+    /// <summary>Denormalized from the order: in the flattened layout the line's cell lands in the master's Customer column (cells map by field name).</summary>
+    public string Customer { get; set; } = "";
     public string Product { get; set; } = "";
     public int Quantity { get; set; }
 }

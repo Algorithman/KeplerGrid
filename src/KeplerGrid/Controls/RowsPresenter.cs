@@ -357,6 +357,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     private Point _lastPointer;
     private DispatcherTimer? _autoScrollTimer;   // null = off; -1 rows/tick = up, +1 = down
     private (int Row, int Column)? _insertionPress;   // a press on the insertion row: currency on release, never selection
+    private (int Row, int Column)? _detailPress;   // a press on a flattened detail row: currency on release, never selection
 
     // ---- Selection gestures ------------------------------------------------------------------
 
@@ -376,13 +377,26 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
         // Group rows own their gestures (toggle, body-click selection); the item gestures
         // operate in item-index space, so a group row press is not a selection press. The
-        // insertion row takes a cell press for currency (routed on release), never selection.
+        // insertion row takes a cell press for currency (routed on release), never selection —
+        // and so does a flattened detail row (its currency moves; it never selects).
         var itemIndex = RowProvider.GetItemIndex(visual.Row);
         if (RowProvider.GetRowKind(visual.Row) == RowKind.InsertionRow)
         {
             if (visual.Column >= 0)
             {
                 _insertionPress = visual;
+                e.Pointer.Capture(this);
+                e.Handled = true;
+            }
+
+            return;
+        }
+
+        if (RowProvider.GetRowKind(visual.Row) == RowKind.DetailItem)
+        {
+            if (visual.Column >= 0)
+            {
+                _detailPress = visual;
                 e.Pointer.Capture(this);
                 e.Handled = true;
             }
@@ -457,6 +471,21 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
     private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
+        if (_detailPress is { } detailPressed)
+        {
+            _detailPress = null;
+            e.Pointer.Capture(null);
+            // A click on a flattened detail row moves the grid's currency onto it (visual row,
+            // release column), touching no selection — the detail-row selection model is a
+            // later milestone.
+            if (HitTest(e.GetPosition(this)) is { } released && released.Row == detailPressed.Row)
+            {
+                Navigated?.Invoke(detailPressed.Row, released.Column >= 0 ? released.Column : detailPressed.Column);
+            }
+
+            return;
+        }
+
         if (_insertionPress is { } pressed)
         {
             _insertionPress = null;
@@ -803,11 +832,18 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
             var currentColumn = current is { Column: var col } && col >= 0 ? col : -1;
             foreach (var cell in row.Cells)
             {
+                // A flattened detail row's cells are the configuration's own columns: the
+                // current column (a columns-collection index) matches by field name, which is
+                // exactly how the derived layout substituted the cells into the master slots.
                 cell.IsCurrent = isCurrentRow
                     && currentColumn >= 0
                     && cell.Column is { } column
-                    && columns is not null
-                    && columns.IndexOf(column) == currentColumn;
+                    && (row.IsDetailItem
+                        ? columns is not null
+                          && currentColumn < columns.Count
+                          && string.Equals(column.FieldName, columns[currentColumn].FieldName, StringComparison.OrdinalIgnoreCase)
+                        : columns is not null
+                          && columns.IndexOf(column) == currentColumn);
             }
         }
     }
@@ -931,6 +967,10 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         _visibleIndexes = ColumnLayout.GetVisibleIndexes(_slots, _fixedCount, Offset.X, viewportWidth);
         _columnsWidth = ColumnLayout.TotalWidth(_slots);
 
+        // Flattened detail rows derive their per-configuration layouts from this pass's master
+        // layout; the provider re-derives per pass (the slot list is re-allocated every pass).
+        provider.UpdateColumnLayout(_slots, _visibleIndexes, _fixedCount, _fixedWidth, _columnsWidth);
+
         var (first, count) = _rowTops is null
             ? ViewportPlanner.ComputeWindow(Offset.Y, viewportHeight, rowHeight, provider.Count)
             : ViewportPlanner.ComputeVariableWindow(Offset.Y, viewportHeight, _rowTops);
@@ -1033,6 +1073,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
                 container.SelectorWidth = RowSelectorWidth;
                 container.Item = null;
                 container.IsInsertionRow = true;
+                container.Kind = RowKind.InsertionRow;
                 container.UpdateCells(slots, _visibleIndexes, _fixedCount, _fixedWidth, Offset.X, _cellPools);
 
                 _containers[index] = container;
@@ -1040,7 +1081,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
                 container.InvalidateMeasure();
                 container.Measure(new Size(_columnsWidth, rowHeight));
             }
-            else if (provider.GetRowKind(index) == RowKind.Item)
+            else if (provider.GetRowKind(index) is RowKind.Item or RowKind.DetailItem)
             {
                 if (!_pool.TryPop(out var container))
                 {
@@ -1048,11 +1089,19 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
                     HookRowPointer(container);
                 }
 
+                var layout = provider.GetRowLayout(index);   // flattened detail rows carry their configuration's derived layout
                 container.Index = index;
                 container.ItemIndex = provider.GetItemIndex(index) ?? -1;
                 container.SelectorWidth = RowSelectorWidth;
                 container.Item = provider.GetItem(index);
-                container.UpdateCells(slots, _visibleIndexes, _fixedCount, _fixedWidth, Offset.X, _cellPools);
+                container.Kind = provider.GetRowKind(index);
+                container.IsDetailItem = container.Kind == RowKind.DetailItem;
+                container.UpdateCells(
+                    layout?.Slots ?? slots,
+                    layout?.VisibleIndexes ?? _visibleIndexes,
+                    layout?.FixedCount ?? _fixedCount,
+                    layout?.FixedWidth ?? _fixedWidth,
+                    Offset.X, _cellPools);
                 provider.BindItemRow(container, index);
 
                 // Attach before measuring: measuring a detached control applies styling with no
@@ -1060,7 +1109,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
                 _containers[index] = container;
                 Children.Add(container);
                 container.InvalidateMeasure();
-                container.Measure(new Size(_columnsWidth, rowHeight));
+                container.Measure(new Size(layout?.ColumnsWidth ?? _columnsWidth, rowHeight));
             }
             else if (provider.GetRowKind(index) == RowKind.DetailBand)
             {
@@ -1136,35 +1185,43 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
             {
                 // A row's kind can change under its index: the ghost becomes the pending item's
                 // row when the insertion edit begins (AddNew lands the item in the same visual
-                // slot) and flips back when it ends. Rebuild the cells from scratch — fresh
+                // slot) and flips back when it ends — and a test that silently mutates a
+                // provider can flip Item ↔ DetailItem. Rebuild the cells from scratch — fresh
                 // cells are blank, and an item row is (re)bound below.
-                var isInsertion = keptKind == RowKind.InsertionRow;
-                var flipped = container.IsInsertionRow != isInsertion;
-                if (flipped)
+                var kindChanged = container.Kind != keptKind;
+                if (kindChanged)
                 {
-                    container.IsInsertionRow = isInsertion;
-                    container.Item = isInsertion ? null : provider.GetItem(index);
-                    container.ItemIndex = isInsertion ? -1 : provider.GetItemIndex(index) ?? -1;
+                    container.Kind = keptKind;
+                    container.IsInsertionRow = keptKind == RowKind.InsertionRow;
+                    container.IsDetailItem = keptKind == RowKind.DetailItem;
+                    container.Item = provider.GetItem(index);
+                    container.ItemIndex = provider.GetItemIndex(index) ?? -1;
                     container.ReleaseCells(_cellPools);
                 }
 
-                var changed = container.UpdateCells(slots, _visibleIndexes, _fixedCount, _fixedWidth, Offset.X, _cellPools) || flipped;
+                var layout = keptKind == RowKind.Item || keptKind == RowKind.DetailItem ? provider.GetRowLayout(index) : null;
+                var changed = container.UpdateCells(
+                    layout?.Slots ?? slots,
+                    layout?.VisibleIndexes ?? _visibleIndexes,
+                    layout?.FixedCount ?? _fixedCount,
+                    layout?.FixedWidth ?? _fixedWidth,
+                    Offset.X, _cellPools) || kindChanged;
                 if (changed)
                 {
-                    if (!isInsertion)
+                    if (keptKind != RowKind.InsertionRow)
                     {
                         container.ItemIndex = provider.GetItemIndex(index) ?? -1;
                         provider.BindItemRow(container, index);
                     }
                 }
 
-                if (changed || slotsChanged)
+                if (changed || slotsChanged || layout is not null)
                 {
                     // Invalidate first: a row whose layout inputs moved must re-measure and mark
                     // its arrange dirty, or the next arrange pass skips the identical rect and
                     // the cells keep their old positions.
                     container.InvalidateMeasure();
-                    container.Measure(new Size(_columnsWidth, rowHeight));
+                    container.Measure(new Size(layout?.ColumnsWidth ?? _columnsWidth, rowHeight));
                 }
             }
             else if (_groupContainers.TryGetValue(index, out var groupContainer))
@@ -1243,6 +1300,9 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         container.IsCurrent = false;
         container.IsEditing = false;   // RefreshCellStates re-stamps item rows; a null-item row would keep a stale :editing
         container.IsInsertionRow = false;
+        container.Kind = RowKind.Item;   // the realize branch re-stamps; never carried into the pool
+        container.IsDetailItem = false;
+        container.DetailIndent = 0d;
         container.HasValidationError = false;   // same story: re-stamped on realize, never carried into the pool
         container.IsValidationErrorRestrictive = false;
         container.ValidationError = null;

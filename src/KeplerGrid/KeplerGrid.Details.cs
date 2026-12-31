@@ -4,6 +4,15 @@ using KeplerGrid.Data;
 
 namespace KeplerGrid;
 
+/// <summary>How a master row's details render: nested child grids in bands, or flattened child rows inline under the master.</summary>
+public enum MasterDetailLayoutMode
+{
+    /// <summary>Nested child grids in detail bands (the classic look). Default.</summary>
+    Nested,
+    /// <summary>Flattened tree: each expanded master's children render as inline rows in the master's rows surface, mapped onto the master columns.</summary>
+    Flatten
+}
+
 /// <summary>
 /// Master-detail: master rows whose detail relations expand into nested child grids, each with
 /// its own columns, headers and state (recursively — a nested grid's
@@ -30,10 +39,22 @@ public partial class KeplerGrid
     public static readonly StyledProperty<DetailConfigurationSelector?> DetailConfigurationSelectorProperty =
         AvaloniaProperty.Register<KeplerGrid, DetailConfigurationSelector?>(nameof(DetailConfigurationSelector));
 
+    /// <summary>How a master row's details render. Default <see cref="MasterDetailLayoutMode.Nested"/>.</summary>
+    public static readonly StyledProperty<MasterDetailLayoutMode> MasterDetailLayoutProperty =
+        AvaloniaProperty.Register<KeplerGrid, MasterDetailLayoutMode>(nameof(MasterDetailLayout), MasterDetailLayoutMode.Nested);
+
     private readonly DetailConfigurationCollection _detailConfigurations = new();
     private bool _syncingDetailConfigurations;
     private readonly HashSet<object> _expandedDetails = new(Data.ReferenceEqualityComparer.Instance);
     private readonly Dictionary<DetailConfiguration, Dictionary<object, KeplerGrid>> _detailGridCache = new();
+    private readonly Dictionary<DetailConfiguration, Dictionary<object, DataGridCollectionView>> _detailItemsCache = new();
+
+    /// <summary>How a master row's details render.</summary>
+    public MasterDetailLayoutMode MasterDetailLayout
+    {
+        get => GetValue(MasterDetailLayoutProperty);
+        set => SetValue(MasterDetailLayoutProperty, value);
+    }
 
     /// <summary>The detail configurations of this grid's master rows, keyed by relation name.</summary>
     public DetailConfigurationCollection DetailConfigurations => _detailConfigurations;
@@ -87,7 +108,7 @@ public partial class KeplerGrid
     /// <summary>Raised after an item's details collapsed.</summary>
     public event EventHandler<DetailsExpansionEventArgs>? DetailsCollapsed;
 
-    /// <summary>Expands the item's details (creates the nested grids; the lazy hooks fire here).</summary>
+    /// <summary>Expands the item's details (creates the nested grids or the flattened child views; the lazy hooks fire here).</summary>
     public void ExpandDetails(object item)
     {
         ArgumentNullException.ThrowIfNull(item);
@@ -103,13 +124,21 @@ public partial class KeplerGrid
             return;
         }
 
-        EnsureDetailGrids(item);
+        if (MasterDetailLayout == MasterDetailLayoutMode.Flatten)
+        {
+            EnsureDetailItems(item);
+        }
+        else
+        {
+            EnsureDetailGrids(item);
+        }
+
         _expandedDetails.Add(item);
         RebuildVisibleRows();
         DetailsExpanded?.Invoke(this, new DetailsExpansionEventArgs(item));
     }
 
-    /// <summary>Collapses the item's details (the nested grids are disposed).</summary>
+    /// <summary>Collapses the item's details (the nested grids or flattened child views are disposed).</summary>
     public void CollapseDetails(object item)
     {
         ArgumentNullException.ThrowIfNull(item);
@@ -126,7 +155,15 @@ public partial class KeplerGrid
         }
 
         _expandedDetails.Remove(item);
-        DisposeDetailGrids(item);
+        if (MasterDetailLayout == MasterDetailLayoutMode.Flatten)
+        {
+            DisposeDetailItems(item);
+        }
+        else
+        {
+            DisposeDetailGrids(item);
+        }
+
         RebuildVisibleRows();
         DetailsCollapsed?.Invoke(this, new DetailsExpansionEventArgs(item));
     }
@@ -307,26 +344,7 @@ public partial class KeplerGrid
 
     private KeplerGrid CreateDetailGrid(DetailConfiguration configuration, object item)
     {
-        var description = _view.DetailDescriptions[configuration.RelationName];
-        var details = description?.GetDetailsForParentItem(item);
-        // The relation's grouping and sort are the configuration's own collections (the
-        // hierarchical group-by edits them, the master's group-by tree shows them): every
-        // nested grid adopts the very instances, so a level added from any side groups all
-        // of them.
-        var childView = new DataGridCollectionView(
-            details ?? Enumerable.Empty<object>(),
-            null,
-            description is null || description.AutoCreateItemProperties,
-            configuration.GroupDescriptions,
-            configuration.SortDescriptions);
-        if (description is { ItemProperties: { } explicitProperties })
-        {
-            childView.ItemProperties.Clear();
-            foreach (var property in explicitProperties)
-            {
-                childView.ItemProperties.Add(property);
-            }
-        }
+        var childView = CreateDetailView(configuration, item);
 
         var nested = new KeplerGrid
         {
@@ -351,6 +369,124 @@ public partial class KeplerGrid
         }
 
         return nested;
+    }
+
+    /// <summary>
+    /// Builds the detail's child view over the parent item's children — the lazy
+    /// <c>QueryDetails</c>-style hook fires here. The relation's grouping and sort are the
+    /// configuration's own collections (the hierarchical group-by edits them, the master's
+    /// group-by tree shows them): every consumer of the relation adopts the very instances, so
+    /// a level or sort added from any side applies to all of them.
+    /// </summary>
+    private DataGridCollectionView CreateDetailView(DetailConfiguration configuration, object item)
+    {
+        var description = _view.DetailDescriptions[configuration.RelationName];
+        var details = description?.GetDetailsForParentItem(item);
+        var childView = new DataGridCollectionView(
+            details ?? Enumerable.Empty<object>(),
+            null,
+            description is null || description.AutoCreateItemProperties,
+            configuration.GroupDescriptions,
+            configuration.SortDescriptions);
+        if (description is { ItemProperties: { } explicitProperties })
+        {
+            childView.ItemProperties.Clear();
+            foreach (var property in explicitProperties)
+            {
+                childView.ItemProperties.Add(property);
+            }
+        }
+
+        return childView;
+    }
+
+    // ---- The flattened child views ---------------------------------------------------------------
+
+    /// <summary>Creates (or reuses) the flattened child views of the item's visible configurations (the lazy hooks fire here).</summary>
+    private void EnsureDetailItems(object item)
+    {
+        foreach (var configuration in ResolveVisibleConfigurations(item))
+        {
+            if (!_detailItemsCache.TryGetValue(configuration, out var byItem))
+            {
+                byItem = new Dictionary<object, DataGridCollectionView>(Data.ReferenceEqualityComparer.Instance);
+                _detailItemsCache[configuration] = byItem;
+            }
+
+            if (!byItem.ContainsKey(item))
+            {
+                var view = CreateDetailView(configuration, item);
+                byItem[item] = view;
+                WireDetailConfiguration(configuration, view);
+            }
+        }
+    }
+
+    private readonly HashSet<DetailConfiguration> _wiredDetailConfigurations = new(Data.ReferenceEqualityComparer.Instance);
+
+    /// <summary>
+    /// Wires a configuration for the flattened layout, once per configuration: auto-creates the
+    /// detail columns from the child schema when none are declared, resolves every detail
+    /// column's <see cref="Column.ItemProperty"/> against the child view (the master grid's
+    /// <see cref="RefreshColumns"/> resolves master columns the same way), and follows the
+    /// relation's sort and column-set edits (the hierarchical group-by tree edits the sort; the
+    /// walk must re-emit). v1 limitation: one schema per configuration — heterogeneous child
+    /// types across masters share the first view's properties.
+    /// </summary>
+    private void WireDetailConfiguration(DetailConfiguration configuration, DataGridCollectionView sampleView)
+    {
+        if (!_wiredDetailConfigurations.Add(configuration))
+        {
+            return;
+        }
+
+        if (configuration.AutoCreateColumns && configuration.Columns.Count == 0)
+        {
+            foreach (var property in sampleView.ItemProperties)
+            {
+                configuration.Columns.Add(new Column { FieldName = property.Name });
+            }
+        }
+
+        foreach (var column in configuration.Columns)
+        {
+            column.ItemProperty = string.IsNullOrEmpty(column.FieldName)
+                ? null
+                : sampleView.ItemProperties[column.FieldName];
+        }
+
+        configuration.SortDescriptions.CollectionChanged += (_, _) => RebuildVisibleRows();
+        configuration.Columns.CollectionChanged += (_, _) => RebuildVisibleRows();
+    }
+
+    /// <summary>The cached child view for the (configuration, master) pair, or <see langword="null"/> (collapsed, or never ensured).</summary>
+    private DataGridCollectionView? GetDetailItemsView(DetailConfiguration configuration, object item) =>
+        _detailItemsCache.TryGetValue(configuration, out var byItem) && byItem.TryGetValue(item, out var view) ? view : null;
+
+    private void DisposeDetailItems(object item)
+    {
+        foreach (var byItem in _detailItemsCache.Values)
+        {
+            if (byItem.Remove(item, out var view))
+            {
+                view.Dispose();
+            }
+        }
+    }
+
+    private void DisposeAllDetailItems()
+    {
+        foreach (var byItem in _detailItemsCache.Values)
+        {
+            foreach (var view in byItem.Values)
+            {
+                view.Dispose();
+            }
+
+            byItem.Clear();
+        }
+
+        _detailItemsCache.Clear();
     }
 
     private void DisposeDetailGrids(object item)

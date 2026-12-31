@@ -33,6 +33,15 @@ public class RowContainerAutomationPeer : ControlAutomationPeer
             return "New item row";   // the insertion row: a screen reader names it, not its empty cells
         }
 
+        if (Row.IsDetailItem)
+        {
+            // A flattened detail row carries the detail configuration's columns, which the
+            // master's column enumeration does not know: name it from its own first contentful
+            // cell, in display order.
+            var contentful = Row.Cells.FirstOrDefault(c => c.Content is not null);
+            return contentful?.Content?.ToString() ?? Row.Item?.ToString() ?? "";
+        }
+
         var columns = (Row.Parent as RowsPresenter)?.Columns;
         if (columns is not null)
         {
@@ -52,6 +61,20 @@ public class RowContainerAutomationPeer : ControlAutomationPeer
 
     protected override IReadOnlyList<AutomationPeer>? GetChildrenCore()
     {
+        if (Row.IsDetailItem)
+        {
+            List<AutomationPeer> detailPeers = new();
+            foreach (var cell in Row.Cells)
+            {
+                if (ControlAutomationPeer.CreatePeerForElement(cell) is { } peer)
+                {
+                    detailPeers.Add(peer);
+                }
+            }
+
+            return detailPeers;
+        }
+
         var columns = (Row.Parent as RowsPresenter)?.Columns;
         if (columns is null)
         {

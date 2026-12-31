@@ -266,6 +266,18 @@ public partial class KeplerGrid : TemplatedControl
     private bool _adoptingSelectedItemsSource;
     private bool _refreshingColumns;
     private int _currentIndex = -1;
+
+    /// <summary>
+    /// The current flattened detail item, or <see langword="null"/> when the currency sits on a
+    /// master row. The view-space currency (<see cref="_currentIndex"/>) snaps to the detail
+    /// row's owning master, so every view-index consumer stays coherent while the visual frame
+    /// rides the child row; the visual row re-resolves by reference after every walk rebuild
+    /// (a sort re-orders the children).
+    /// </summary>
+    private object? _currentDetailItem;
+
+    /// <summary>Whether a currency move is landing on a flattened detail row (the owner master is the view-space target; the auto-edit triggers must not fire for it).</summary>
+    private bool _movingToDetailRow;
     private object? _currentItem;
     private bool _movingCurrency;
     private (int Row, int Column)? _navigationAnchor;   // where Shift+arrow extends from
@@ -942,6 +954,7 @@ public partial class KeplerGrid : TemplatedControl
 
         _currentIndex = row;
         _currentItem = newItem;
+        _currentDetailItem = null;   // a view-space currency move leaves any flattened detail row
         var newColumn = column >= 0 && column < Columns.Count ? Columns[column] : null;
         _movingCurrency = true;
         try
@@ -968,7 +981,9 @@ public partial class KeplerGrid : TemplatedControl
         // The currency triggers: the cell that just became current starts editing at once. The
         // row trigger edits the row's first editable cell (the currency may carry no column under
         // row-only navigation, or a read-only one); the cell trigger edits the current cell only.
-        if (!_inEditOperation && (EditTriggers & (Editing.EditTriggers.CellIsCurrent | Editing.EditTriggers.RowIsCurrent)) != 0)
+        // A move landing on a flattened detail row edits nothing (its owner master is the
+        // view-space target).
+        if (!_inEditOperation && !_movingToDetailRow && (EditTriggers & (Editing.EditTriggers.CellIsCurrent | Editing.EditTriggers.RowIsCurrent)) != 0)
         {
             var rowChanged = row != previousRow;
             var target = column;
@@ -1185,6 +1200,30 @@ public partial class KeplerGrid : TemplatedControl
         else if (change.Property == AutoGenerateColumnsProperty)
         {
             RefreshColumns(allowAutoGenerate: true);
+        }
+        else if (change.Property == MasterDetailLayoutProperty)
+        {
+            // The caches are per-mode: dispose the side that is leaving, re-ensure the side
+            // that is arriving for every still-expanded item (expansion state survives the
+            // switch), then the walk re-injects in the new shape.
+            if (MasterDetailLayout == MasterDetailLayoutMode.Flatten)
+            {
+                DisposeAllDetailGrids();
+                foreach (var item in _expandedDetails)
+                {
+                    EnsureDetailItems(item);
+                }
+            }
+            else
+            {
+                DisposeAllDetailItems();
+                foreach (var item in _expandedDetails)
+                {
+                    EnsureDetailGrids(item);
+                }
+            }
+
+            RebuildVisibleRows();
         }
         else if (change.Property == ShowInsertionRowProperty)
         {
@@ -1658,7 +1697,37 @@ public partial class KeplerGrid : TemplatedControl
                 return true;
             }
 
+            // In an ungrouped (or flattened) walk the resolution clamps back onto the last item
+            // instead of running past it — so moving down from the last visible row (a
+            // flattened child included) lands on the insertion row here. Shift never points the
+            // selection at it.
+            if (rowDelta > 0
+                && (modifiers & KeyModifiers.Shift) == 0
+                && InsertionRowVisual() is { }
+                && LastVisibleItemRow() is { } lastItem
+                && startVisual >= lastItem)
+            {
+                SetInsertionRowCurrent(column);
+                return true;
+            }
+
             var viewIndex = ResolveItemRow(hadCurrent || _currentInsertionRow ? startVisual + rowDelta : startVisual, rowDelta);
+
+            // The flattened layout: the currency walks onto detail rows too (Down from a master
+            // reaches its first child, Up from a master reaches the previous master's last
+            // child). Shift skips them and falls through to the master-space resolution —
+            // selection stays master-space.
+            if (ResolveCurrencyRow(hadCurrent || _currentInsertionRow ? startVisual + rowDelta : startVisual, rowDelta) is { } detailTarget
+                && _flatRows is not null
+                && _flatRows[detailTarget].IsDetailItem
+                && (modifiers & KeyModifiers.Shift) == 0)
+            {
+                var detailColumn = behavior == NavigationBehavior.RowOnly ? -1 : Math.Clamp(column, 0, columnCount - 1);
+                MoveCurrentToDetailRow(detailTarget, detailColumn);
+                _navigationAnchor = (_currentIndex, detailColumn);
+                return true;
+            }
+
             if (viewIndex is not { } viewRow)
             {
                 // No visible item in the travel direction (a grouped walk past its tail):
@@ -1669,20 +1738,6 @@ public partial class KeplerGrid : TemplatedControl
                     SetInsertionRowCurrent(column);
                 }
 
-                return true;
-            }
-
-            // In an ungrouped walk the resolution clamps back onto the last item instead of
-            // running past it — so moving down from the last visible item (the insertion row's
-            // own position included) lands on the insertion row here. Shift never points the
-            // selection at it.
-            if (rowDelta > 0
-                && (modifiers & KeyModifiers.Shift) == 0
-                && InsertionRowVisual() is { }
-                && LastVisibleItemRow() is { } lastItem
-                && startVisual >= lastItem)
-            {
-                SetInsertionRowCurrent(column);
                 return true;
             }
 
@@ -1771,6 +1826,12 @@ public partial class KeplerGrid : TemplatedControl
     /// </summary>
     private int? CurrentVisualRow(bool hadCurrent, int delta)
     {
+        if (_currentDetailItem is { } detailItem
+            && (_provider as ViewRowProvider)?.GetVisualRowOfItem(detailItem) is { } detailVisual)
+        {
+            return detailVisual;   // the keyboard moves from the flattened detail row itself
+        }
+
         if (hadCurrent && _provider?.GetVisualRow(_currentIndex) is { } visual)
         {
             return visual;
@@ -1805,6 +1866,70 @@ public partial class KeplerGrid : TemplatedControl
 
         var viewIndex = ItemRowToViewIndex(index);
         return viewIndex >= 0 ? viewIndex : null;
+    }
+
+    /// <summary>
+    /// Resolves a walked position to the visual row the currency lands on: a master item row —
+    /// or, in the flattened layout, a detail item row. Group rows are skipped in the travel
+    /// direction. <see langword="null"/> when the walk holds no currency target that way.
+    /// </summary>
+    private int? ResolveCurrencyRow(int visual, int delta)
+    {
+        var count = WalkRowCount();
+        if (count == 0)
+        {
+            return null;
+        }
+
+        var index = Math.Clamp(visual, 0, count - 1);
+        var step = delta >= 0 ? 1 : -1;
+        while (index >= 0 && index < count && !IsItemRow(index) && _flatRows?[index].IsDetailItem != true)
+        {
+            index += step;
+        }
+
+        return index >= 0 && index < count ? index : null;
+    }
+
+    /// <summary>
+    /// Moves the visual currency onto a flattened detail row: the view-space currency snaps to
+    /// the row's owning master (every view consumer — <see cref="CurrentItem"/>, selection,
+    /// editing — stays coherent) while the visual frame rides the child row. The column is a
+    /// columns-collection index; the frame lands on the mapped detail cell at that column's
+    /// slot (the derived layout substitutes columns in place). No auto-edit fires and the
+    /// selection is untouched — detail-row selection is a later milestone.
+    /// </summary>
+    private void MoveCurrentToDetailRow(int visualRow, int column)
+    {
+        var ownerVisual = visualRow;
+        while (ownerVisual > 0 && !IsItemRow(ownerVisual))
+        {
+            ownerVisual--;
+        }
+
+        var ownerViewIndex = ItemRowToViewIndex(ownerVisual);
+        if (ownerViewIndex < 0)
+        {
+            return;
+        }
+
+        _movingToDetailRow = true;
+        try
+        {
+            if (!MoveCurrent(ownerViewIndex, column, SelectionReason.Keyboard))
+            {
+                return;   // canceled by a handler
+            }
+        }
+        finally
+        {
+            _movingToDetailRow = false;
+        }
+
+        _currentDetailItem = _flatRows is not null && visualRow < _flatRows.Count && _flatRows[visualRow].IsDetailItem
+            ? _flatRows[visualRow].Item
+            : null;
+        RefreshCurrentVisualRow();
     }
 
     /// <summary>Whether the current selection spans more than one row (or cell) — the extended selection.</summary>
@@ -2067,6 +2192,15 @@ public partial class KeplerGrid : TemplatedControl
         var viewRow = _provider?.GetItemIndex(row);
         if (viewRow is not { } itemRow)
         {
+            // A flattened detail row: the currency moves onto it (visual row; the view-space
+            // currency snaps to its owning master), touching no selection.
+            if (_provider?.GetRowKind(row) == Data.RowKind.DetailItem
+                && column != RowsPresenter.SelectorColumn)
+            {
+                MoveCurrentToDetailRow(row, column >= 0 ? column : CurrentColumnIndex);
+            }
+
+            // The insertion row: currency lands on it — a UI-only move; it selects nothing —
             // The insertion row: currency lands on it — a UI-only move; it selects nothing —
             // and the click triggers begin the insertion: SingleClick on the first click,
             // ClickOnCurrentCell when the clicked cell was already the current one.
@@ -2179,6 +2313,7 @@ public partial class KeplerGrid : TemplatedControl
 
         ClearValidationState();   // the old view's items: their validation state goes with them
         DisposeAllDetailGrids();
+        DisposeAllDetailItems();
         _expandedDetails.Clear();
         _view = source as DataGridCollectionView ?? new DataGridCollectionView(source);
         _view.ItemProperties.CollectionChanged += OnItemPropertiesChanged;
@@ -2303,6 +2438,7 @@ public partial class KeplerGrid : TemplatedControl
     {
         var walk = new List<Controls.WalkRow>();
         var expandable = _view.DetailDescriptions.Count > 0;   // AllowDetailToggle gates the toggle UI, not the bands
+        var flatten = MasterDetailLayout == MasterDetailLayoutMode.Flatten;
         foreach (var row in _view.GetVisibleRows())
         {
             if (!row.IsGroupFooter)
@@ -2313,14 +2449,70 @@ public partial class KeplerGrid : TemplatedControl
             if (expandable && row.IsItem && row.Item is not null && _expandedDetails.Contains(row.Item))
             {
                 var level = row.Level + 1;
-                foreach (var configuration in ResolveVisibleConfigurations(row.Item))
+                if (flatten)
                 {
-                    walk.Add(new Controls.WalkRow(RowKind.DetailBand, row.Item, row.Group, level, configuration));
+                    foreach (var configuration in ResolveVisibleConfigurations(row.Item))
+                    {
+                        if (GetDetailItemsView(configuration, row.Item) is not { } childView)
+                        {
+                            continue;
+                        }
+
+                        // The children render in the relation's own sort (the child view
+                        // adopts the configuration's collections), with the master's sort as
+                        // the secondary order mapped through field names — stateless: nothing
+                        // is written into the shared collections.
+                        InjectDetailItems(walk, row.Group, level, configuration, OrderChildrenForFlatten(childView, _view.SortDescriptions.ToList()));
+                    }
+                }
+                else
+                {
+                    foreach (var configuration in ResolveVisibleConfigurations(row.Item))
+                    {
+                        walk.Add(new Controls.WalkRow(RowKind.DetailBand, row.Item, row.Group, level, configuration));
+                    }
                 }
             }
         }
 
         return walk;
+    }
+
+    /// <summary>Appends one configuration's flattened children after their master (static for pure-testability of the walk shape).</summary>
+    internal static void InjectDetailItems(List<Controls.WalkRow> walk, Group? group, int level, DetailConfiguration configuration, IEnumerable<object> children)
+    {
+        foreach (var child in children)
+        {
+            walk.Add(new Controls.WalkRow(RowKind.DetailItem, child, group, level, configuration));
+        }
+    }
+
+    /// <summary>
+    /// The flattened children's render order: the relation's own sort first (the child view's
+    /// order), then the master's sort mapped through field names as the secondary order — read
+    /// only, never written into the shared configuration collections.
+    /// </summary>
+    private static List<object> OrderChildrenForFlatten(DataGridCollectionView childView, IReadOnlyList<SortDescription> masterSorts)
+    {
+        IEnumerable<object> ordered = childView;
+        for (var i = masterSorts.Count - 1; i >= 0; i--)   // least significant first: stable OrderBy chains
+        {
+            var sort = masterSorts[i];
+            var property = childView.ItemProperties[sort.PropertyName];
+            var descending = sort.Direction == SortDirection.Descending;
+            ordered = ordered.OrderBy(
+                child => property?.GetValue(child),
+                descending ? ReverseComparer.Instance : Comparer<object?>.Default);
+        }
+
+        return ordered.ToList();
+    }
+
+    private sealed class ReverseComparer : IComparer<object?>
+    {
+        public static readonly ReverseComparer Instance = new();
+
+        public int Compare(object? x, object? y) => -Comparer<object?>.Default.Compare(x, y);
     }
 
     /// <summary>Body click on a group header: none/partial coverage selects the group's rows, full coverage deselects them.</summary>
@@ -2398,9 +2590,21 @@ public partial class KeplerGrid : TemplatedControl
             return;
         }
 
-        var visual = _currentInsertionRow
-            ? InsertionRowVisual()
-            : _provider?.GetVisualRow(_currentIndex);
+        int? visual;
+        if (_currentInsertionRow)
+        {
+            visual = InsertionRowVisual();
+        }
+        else if (_currentDetailItem is { } detailItem
+            && (_provider as ViewRowProvider)?.GetVisualRowOfItem(detailItem) is { } detailVisual)
+        {
+            visual = detailVisual;   // the frame rides the flattened child row
+        }
+        else
+        {
+            visual = _provider?.GetVisualRow(_currentIndex);
+        }
+
         _rowsPresenter.Current = visual is { } v ? (v, CurrentColumnIndex) : null;
         RefreshCellStates();
     }
@@ -2568,6 +2772,7 @@ public partial class KeplerGrid : TemplatedControl
                             if (_expandedDetails.Remove(item))
                             {
                                 DisposeDetailGrids(item);
+                                DisposeDetailItems(item);
                             }
                         }
                     }
@@ -2611,6 +2816,7 @@ public partial class KeplerGrid : TemplatedControl
                 RemapCurrencyByItem();
                 ClearValidationState();   // a refresh invalidates everything the old pass validated
                 DisposeAllDetailGrids();
+                DisposeAllDetailItems();
                 break;
         }
 

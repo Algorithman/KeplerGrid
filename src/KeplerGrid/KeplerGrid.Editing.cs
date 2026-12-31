@@ -1357,6 +1357,14 @@ public partial class KeplerGrid
                     continue;
                 }
 
+                if (row.Kind == RowKind.DetailItem)
+                {
+                    // A flattened detail row is display-only in v1: it never edits, carries no
+                    // container style, and matches no search (its view index is -1 anyway).
+                    row.IsEditing = false;
+                    continue;
+                }
+
                 var viewIndex = row.ItemIndex;
                 var isEditingRow = state is not null && ReferenceEquals(state.Item, item);
                 var forInsertion = _view.IsAddingNew && ReferenceEquals(item, _view.CurrentAddItem);

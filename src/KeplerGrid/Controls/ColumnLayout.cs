@@ -12,6 +12,14 @@ namespace KeplerGrid.Controls;
 public readonly record struct ColumnSlot(Column Column, double X, double Width);
 
 /// <summary>
+/// A self-contained column layout for one row: a slots list, the visible window into it, and
+/// the fixed-region geometry over that list. Master rows use the presenter's own layout;
+/// flattened detail rows get a derived one (the master slots with each mapped detail column
+/// substituted at the same x/width).
+/// </summary>
+public sealed record RowLayout(IReadOnlyList<ColumnSlot> Slots, IReadOnlyList<int> VisibleIndexes, int FixedCount, double FixedWidth, double ColumnsWidth);
+
+/// <summary>
 /// The column layout engine: turns the grid's columns and the available width into per-column
 /// slots. Absolute widths keep their size, star widths share the space left over, and both are
 /// clamped to each column's <see cref="Column.MinWidth"/>/<see cref="Column.MaxWidth"/>. Pure

@@ -165,8 +165,8 @@ Items marked ★ are the ones which are highest priority for the Avalonia MVP.
 - [ ] ★ Nested child grids per relation — descriptions: `DataRelation` (DataSet), Entity (EF), Enumerable, ListSource, Property; auto-created (`AutoCreateDetailConfigurations`) or declared
 - [ ] ★ Expand/collapse details per row: detail toggle indicator, `AllowDetailToggle`, commands + cancelable `DetailsExpanding/Collapsing` events
 - [ ] `DetailConfiguration`: own columns, headers/footers, item container style, sort/group limits, stats, **nested details** (recursive); chosen per relation via `DetailConfigurationSelector` or `DefaultDetailConfiguration`
-- [ ] Column width/position synchronization between master and detail grids
-- [ ] Flattened tree rendering (`MasterDetailLayoutMode.Flatten`) instead of nested grids
+- [ ] Column width/position synchronization between master and detail grids *(flatten mode maps detail cells onto the master columns by field name; full width/position synchronization of the nested mode: deferred)*
+- [x] Flattened tree rendering (`MasterDetailLayoutMode.Flatten`) instead of nested grids — inline child rows, cells at the mapped master columns' positions (unmapped strips stay empty), relation-sorted with the master's sort as the stateless secondary, keyboard currency walks onto child rows (view-space currency snaps to the owning master; selection stays master-space)
 - [ ] Lazy child loading hooks (EF `QueryDetails` event) for on-demand detail fetch
 
 ## 14. UI virtualization & performance

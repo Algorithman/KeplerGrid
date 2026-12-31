@@ -44,7 +44,7 @@ public readonly struct ClipboardFormat
 /// The clipboard half of the grid: Ctrl+C copies the selection to the clipboard in every
 /// seeded format at once — tab-separated text, CSV, and an HTML table — with a replaceable
 /// exporter per format (<see cref="ClipboardExporters"/>; Avalonia's universal Text format is
-/// Unicode text, so Xceed's separate ANSI flavor has no counterpart here). The copied cells
+/// Unicode text, so separate ANSI flavor has no counterpart here). The copied cells
 /// carry the display text the cells show, so foreign-key columns copy their display values.
 /// With <see cref="AllowDragOut"/> on, dragging already-selected content out of the grid starts
 /// a copy-drag carrying the same multi-format transfer.

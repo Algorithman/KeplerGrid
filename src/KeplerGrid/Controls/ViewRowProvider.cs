@@ -84,7 +84,13 @@ public sealed class ViewRowProvider : IRowProvider
             return index >= 0 && index < _view.Count ? index : null;
         }
 
-        var item = _flatRows[index].Item;
+        var row = _flatRows[index];
+        if (row.Kind == RowKind.DetailItem)
+        {
+            return null;   // a flattened child belongs to its relation, not the view — short-circuit before the O(n) miss-scan
+        }
+
+        var item = row.Item;
         if (item is null)
         {
             return null;
@@ -109,6 +115,10 @@ public sealed class ViewRowProvider : IRowProvider
         return _visualByItem.TryGetValue(_view[viewIndex], out var visual) ? visual : null;
     }
 
+    /// <summary>The visual row showing <paramref name="item"/> (by reference), or <see langword="null"/> — the flattened currency's frame re-resolves through this after walk rebuilds.</summary>
+    internal int? GetVisualRowOfItem(object item) =>
+        _visualByItem.TryGetValue(item, out var visual) && visual < Count ? visual : null;
+
     private bool IsGhostRow(int index) => HasGhostRow && index == Count - 1;
 
     public void BindItemRow(RowContainer container, int index)
@@ -119,8 +129,14 @@ public sealed class ViewRowProvider : IRowProvider
         }
 
         // The detail toggle: visible when the item offers a visible detail relation and the
-        // grid allows toggling — shown expanded (▼) too, so the user can collapse.
-        if (container.Item is { } item)
+        // grid allows toggling — shown expanded (▼) too, so the user can collapse. A flattened
+        // detail item never carries one: the relation resolves by name regardless of the item's
+        // type, so stamping it would offer an expandable toggle on every child row. Instead it
+        // steps one indent level past its master.
+        var isDetailItem = _flatRows is not null && index < _flatRows.Count && _flatRows[index].IsDetailItem;
+        container.IsDetailItem = isDetailItem;
+        container.DetailIndent = isDetailItem ? RowContainer.DetailToggleIndent : 0d;
+        if (container.Item is { } item && !isDetailItem)
         {
             var expanded = DetailIsExpanded?.Invoke(item) == true;
             container.SetDetailToggle(DetailHasVisibleConfigs?.Invoke(item) == true, expanded);
@@ -158,6 +174,100 @@ public sealed class ViewRowProvider : IRowProvider
         var row = _flatRows![index];
         var configuration = row.Detail!;
         container.Bind(configuration, row.Item, DetailChildResolver?.Invoke(row.Item!, configuration.RelationName));
+    }
+
+    // ---- Per-row column layouts (flattened detail rows) ------------------------------------------
+
+    private IReadOnlyList<ColumnSlot> _masterSlots = Array.Empty<ColumnSlot>();
+    private IReadOnlyList<int> _masterVisible = Array.Empty<int>();
+    private int _masterFixedCount;
+    private double _masterFixedWidth;
+    private double _masterColumnsWidth;
+    private readonly Dictionary<DetailConfiguration, RowLayout> _layoutCache = new();
+
+    /// <summary>The presenter's freshly computed master layout for this measure pass; derivations are keyed per configuration and never survive the pass.</summary>
+    public void UpdateColumnLayout(IReadOnlyList<ColumnSlot> slots, IReadOnlyList<int> visibleIndexes, int fixedCount, double fixedWidth, double columnsWidth)
+    {
+        _masterSlots = slots;
+        _masterVisible = visibleIndexes;
+        _masterFixedCount = fixedCount;
+        _masterFixedWidth = fixedWidth;
+        _masterColumnsWidth = columnsWidth;
+        _layoutCache.Clear();
+    }
+
+    /// <summary>Flattened detail rows carry their configuration's derived layout; every other row uses the presenter's own.</summary>
+    public RowLayout? GetRowLayout(int index)
+    {
+        if (_flatRows is null || index >= _flatRows.Count
+            || _flatRows[index].Kind != RowKind.DetailItem
+            || _flatRows[index].Detail is not { } configuration)
+        {
+            return null;
+        }
+
+        if (!_layoutCache.TryGetValue(configuration, out var layout))
+        {
+            layout = DeriveDetailLayout(configuration);
+            _layoutCache[configuration] = layout;
+        }
+
+        return layout;
+    }
+
+    /// <summary>
+    /// Derives the configuration's layout from the master's: each master slot whose field name
+    /// matches one of the configuration's columns carries the detail column at the master's
+    /// x/width; unmapped master strips stay empty. The fixed boundary and the visible window
+    /// recompute over the mapped subset, so the triple stays coherent.
+    /// </summary>
+    private RowLayout DeriveDetailLayout(DetailConfiguration configuration)
+    {
+        var detailColumns = configuration.Columns;
+        List<(int MasterIndex, ColumnSlot Slot)> derived = new();
+        for (var i = 0; i < _masterSlots.Count; i++)
+        {
+            var masterSlot = _masterSlots[i];
+            var detail = string.IsNullOrEmpty(masterSlot.Column.FieldName)
+                ? null
+                : detailColumns[masterSlot.Column.FieldName];
+            if (detail is null || !detail.Visible)
+            {
+                continue;
+            }
+
+            derived.Add((i, new ColumnSlot(detail, masterSlot.X, masterSlot.Width)));
+        }
+
+        var masterToDerived = new Dictionary<int, int>();
+        var slots = new List<ColumnSlot>(derived.Count);
+        var fixedCount = 0;
+        for (var i = 0; i < derived.Count; i++)
+        {
+            masterToDerived[derived[i].MasterIndex] = i;
+            slots.Add(derived[i].Slot);
+            if (derived[i].MasterIndex < _masterFixedCount)
+            {
+                fixedCount++;
+            }
+        }
+
+        var visibleIndexes = new List<int>(_masterVisible.Count);
+        foreach (var masterIndex in _masterVisible)
+        {
+            if (masterToDerived.TryGetValue(masterIndex, out var derivedIndex))
+            {
+                visibleIndexes.Add(derivedIndex);
+            }
+        }
+
+        var fixedWidth = 0d;
+        for (var i = 0; i < fixedCount; i++)
+        {
+            fixedWidth += slots[i].Width;
+        }
+
+        return new RowLayout(slots, visibleIndexes, fixedCount, fixedWidth, ColumnLayout.TotalWidth(slots));
     }
 
     public void BindGroupRow(GroupRowContainer container, int index)

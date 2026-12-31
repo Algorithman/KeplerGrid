@@ -41,6 +41,10 @@ public class Column : AvaloniaObject
     public static readonly StyledProperty<bool> VisibleProperty =
         AvaloniaProperty.Register<Column, bool>(nameof(Visible), defaultValue: true);
 
+    /// <summary>The direction the column's cells may span across in the flattened-tree layout (the spanning engine itself arrives with cell spanning; declaring it here is the per-column hook). Default <see cref="Data.CellSpanningDirection.None"/>.</summary>
+    public static readonly StyledProperty<Data.CellSpanningDirection> CellSpanningDirectionProperty =
+        AvaloniaProperty.Register<Column, Data.CellSpanningDirection>(nameof(CellSpanningDirection), Data.CellSpanningDirection.None);
+
     public static readonly StyledProperty<IDataTemplate?> CellTemplateProperty =
         AvaloniaProperty.Register<Column, IDataTemplate?>(nameof(CellTemplate));
 
@@ -133,6 +137,13 @@ public class Column : AvaloniaObject
     {
         get => GetValue(VisibleProperty);
         set => SetValue(VisibleProperty, value);
+    }
+
+    /// <summary>The direction the column's cells may span across in the flattened-tree layout (declared now; the spanning engine arrives with cell spanning).</summary>
+    public Data.CellSpanningDirection CellSpanningDirection
+    {
+        get => GetValue(CellSpanningDirectionProperty);
+        set => SetValue(CellSpanningDirectionProperty, value);
     }
 
     /// <summary>

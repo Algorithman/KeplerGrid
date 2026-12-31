@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using KeplerGrid;
+using KeplerGrid.Data;
 
 namespace KeplerGrid.Controls;
 
@@ -104,6 +105,30 @@ public class RowContainer : Panel
     private int _index = -1;
     private double _fixedWidth;
     private double _offsetX;
+
+    /// <summary>The row-data kind the container was last realized for (Item, DetailItem or InsertionRow). Set at realize, reset into the pool; the keep path detects kind flips under one index.</summary>
+    internal RowKind Kind { get; set; } = RowKind.Item;
+
+    private bool _isDetailItem;
+
+    /// <summary>Whether the row shows a flattened detail item (the <c>:detail-item</c> pseudo-class; themes and user styles hook the tree look here).</summary>
+    internal bool IsDetailItem
+    {
+        get => _isDetailItem;
+        set
+        {
+            if (_isDetailItem == value)
+            {
+                return;
+            }
+
+            _isDetailItem = value;
+            PseudoClasses.Set(":detail-item", value);
+        }
+    }
+
+    /// <summary>Extra leading indent for the leftmost cell's content (a flattened detail row steps one level past its master; masters carry the toggle's indent instead).</summary>
+    internal double DetailIndent { get; set; }
 
     static RowContainer()
     {
@@ -361,7 +386,7 @@ public class RowContainer : Panel
     /// </summary>
     private void UpdateCellIndents()
     {
-        var indent = _detailToggle.IsVisible ? DetailToggleIndent : 0d;
+        var indent = (_detailToggle.IsVisible ? DetailToggleIndent : 0d) + DetailIndent;
         CellContainer? leftmost = null;
         foreach (var cell in _cells.Values)
         {

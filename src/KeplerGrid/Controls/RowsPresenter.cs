@@ -1058,6 +1058,9 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         container.IsCurrent = false;
         container.IsEditing = false;   // RefreshCellStates re-stamps item rows; a null-item row would keep a stale :editing
         container.IsInsertionRow = false;
+        container.HasValidationError = false;   // same story: re-stamped on realize, never carried into the pool
+        container.IsValidationErrorRestrictive = false;
+        container.ValidationError = null;
     }
 
     private void OnEffectiveViewportChanged(object? sender, EffectiveViewportChangedEventArgs e)

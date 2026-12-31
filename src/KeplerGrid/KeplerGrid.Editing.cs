@@ -356,6 +356,14 @@ public partial class KeplerGrid
             {
                 DisposeEditDeferral();
                 ClearEditState();
+                if (_view.IndexOf(item) >= 0)
+                {
+                    EndItemValidation(item);
+                }
+                else
+                {
+                    DropItemValidation(item);
+                }
             }
 
             RowEditCanceled?.Invoke(this, new RowEditEventArgs(item, row));
@@ -896,12 +904,20 @@ public partial class KeplerGrid
                 return false;
             }
 
-            if (property is not null
-                && state.Staged.ContainsKey(property)
-                && UpdateSourceTrigger == EditUpdateSourceTrigger.CellEndingEdit
-                && !PushStaged(state, property))
+            if (property is not null && state.Staged.ContainsKey(property)
+                && UpdateSourceTrigger == EditUpdateSourceTrigger.CellEndingEdit)
             {
-                return false;
+                // The value is about to reach the item: it validates first — a restrictive
+                // error refuses and the editor stays open with the error shown.
+                if (!ValidateEndingCell(state, active.Column, cell))
+                {
+                    return false;
+                }
+
+                if (!PushStaged(state, property))
+                {
+                    return false;
+                }
             }
         }
 
@@ -958,6 +974,7 @@ public partial class KeplerGrid
                 _view.CancelNew();
                 DisposeEditDeferral();
                 ClearEditState();
+                DropItemValidation(item);
                 RowEditCanceled?.Invoke(this, rowArgs);
                 RebindRow(item);
                 if (hadFocus)
@@ -995,8 +1012,9 @@ public partial class KeplerGrid
                 }
             }
 
-            // An editor still reporting an error keeps the edit open.
-            if (HasEditorErrors(state))
+            // Row-level validation first: editor-control errors anywhere in the row, then every
+            // cell's rules — a restrictive error keeps the edit open with the error shown.
+            if (!ValidateForCommit(state))
             {
                 return false;
             }
@@ -1036,6 +1054,7 @@ public partial class KeplerGrid
 
             DisposeEditDeferral();
             ClearEditState();
+            EndItemValidation(item);   // restrictive errors cannot outlive the edit; the committed values' data-object errors refresh
             if (cellArgs is not null)
             {
                 CellEditEnded?.Invoke(this, cellArgs);
@@ -1054,20 +1073,6 @@ public partial class KeplerGrid
         {
             _inEditOperation = false;
         }
-    }
-
-    /// <summary>Whether any editor of the edited row reports a data-validation error (an unparseable number, a refused value).</summary>
-    private bool HasEditorErrors(RowEditState state)
-    {
-        foreach (var cell in EditingRowCells(state))
-        {
-            if (FindEditorControl(cell) is { } control && DataValidationErrors.GetErrors(control)?.Any() == true)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private IEnumerable<CellContainer> EditingRowCells(RowEditState state)
@@ -1115,6 +1120,8 @@ public partial class KeplerGrid
                 PushStaged(state, property);
             }
 
+            // The rules run live: the user sees the error while typing, and sees it clear.
+            ValidateActiveCell(state, cell);
             return;
         }
 
@@ -1186,6 +1193,7 @@ public partial class KeplerGrid
             var forInsertion = _view.IsAddingNew && ReferenceEquals(state.Item, _view.CurrentAddItem);
             property.SetValue(state.Item, value, forInsertion);   // an insertion may write an OverrideReadOnlyForInsertion property
             state.Staged.Remove(property);
+            CascadeAfterPush(state, property);   // dependent cells that already show an error follow the value
             return true;
         }
         catch (Exception ex) when (IsWriteFailure(ex))
@@ -1270,6 +1278,7 @@ public partial class KeplerGrid
 
         var column = state.EditingCell?.Column;
         ClearEditState();
+        EndItemValidation(e.Item);
         RebindRow(e.Item);
         if (column is not null)
         {
@@ -1288,6 +1297,7 @@ public partial class KeplerGrid
 
         var column = state.EditingCell?.Column;
         ClearEditState();
+        EndItemValidation(e.Item);
         RebindRow(e.Item);
         if (column is not null)
         {
@@ -1384,6 +1394,14 @@ public partial class KeplerGrid
                         }
                     }
                 }
+
+                // Data-object errors surface from the first realization on; the flags follow.
+                if (_validatedItems.Add(item))
+                {
+                    RefreshItemValidation(item);
+                }
+
+                StampValidation(row, item);
             }
         }
         finally
@@ -1475,9 +1493,11 @@ public partial class KeplerGrid
         var row = _view.IndexOf(item);
         if (row >= 0 && _provider?.GetVisualRow(row) is { } visual)
         {
+            RefreshItemValidation(item);   // the values changed: the data-object picture follows
             foreach (var container in _rowsPresenter.RealizedRows.Where(r => r.Index == visual))
             {
                 _provider?.BindItemRow(container, visual);
+                StampValidation(container, item);
             }
         }
     }

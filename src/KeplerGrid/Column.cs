@@ -255,6 +255,9 @@ public class Column : AvaloniaObject
         set => SetValue(FilterEditorTemplateProperty, value);
     }
 
+    /// <summary>The column's validation rules, consulted after the grid's for every cell of the column.</summary>
+    public IList<Validation.CellValidationRule> CellValidationRules { get; } = new List<Validation.CellValidationRule>();
+
     /// <summary>
     /// The column's sort level in the view's multi-sort (0 = primary), mirrored from the view
     /// whenever its sort changes; -1 while unsorted. Headers render the level as a 1-based

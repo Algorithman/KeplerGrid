@@ -40,7 +40,7 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 
 ## Status
 
-🚧 Early development. Tier 1 is done — table view with recycling, fixed columns, multi-column sort, filter row, auto-filter, grouping, selection and currency, foreign-key display values, theming. Tier 2 is under way: the editing pipeline landed (triggers, type-to-edit, default editors by type, custom editors, templated cells, commit timing, read-only layering, unbound columns), and so did the insertion row — an opt-in placeholder row below the data that edits a new item through the same pipeline, with Default/Continuous modes, default seeding, empty-commit discard, `OverrideReadOnlyForInsertion` and opt-in Delete-key removal with confirmation and per-item failure policy; validation, search, stats, settings persistence and the rest follow.
+🚧 Early development. Tier 1 is done — table view with recycling, fixed columns, multi-column sort, filter row, auto-filter, grouping, selection and currency, foreign-key display values, theming. Tier 2 is under way: the editing pipeline landed (triggers, type-to-edit, default editors by type, custom editors, templated cells, commit timing, read-only layering, unbound columns), so did the insertion row — an opt-in placeholder row below the data that edits a new item through the same pipeline, with Default/Continuous modes, default seeding, empty-commit discard, `OverrideReadOnlyForInsertion` and opt-in Delete-key removal with confirmation and per-item failure policy — and validation: rules on the grid and columns, `IDataErrorInfo` surfacing, restrictive vs. non-restrictive errors and cascade re-validation. Search, stats, settings persistence and the rest follow.
 
 ### Insertion row
 
@@ -56,6 +56,17 @@ grid.DeletingSelectedItems += (_, e) => e.Cancel = !Confirm(e.Items);           
 ```
 
 Editing any cell of the ★ row starts the view's new-item transaction; leaving the row commits what the user typed and discards what they only looked at.
+
+### Validation
+
+Rules attach at grid level and column level and run live as the cell's buffer changes; a rule error blocks its row's commit and keeps the editor open. Data-object errors (`IDataErrorInfo`) style the cell from the first realization on and never block — `CellErrorStyle` or the theme's `:error` visuals show them.
+
+```csharp
+grid.Columns["Age"]!.CellValidationRules.Add(new PassthroughCellValidationRule((v, culture) =>   // or subclass CellValidationRule
+    int.TryParse(v?.ToString(), out var age) && age < 18 ? CellValidationResult.Invalid("Too young") : null));
+
+grid.ValidationErrorChanging += (_, e) => e.NewValidationError = Localize(e.NewValidationError);   // replace or cancel
+```
 
 ## Getting started
 

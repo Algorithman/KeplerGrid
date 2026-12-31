@@ -1966,6 +1966,7 @@ public partial class KeplerGrid : TemplatedControl
         _view.GroupsChanged -= OnViewGroupsChanged;
         UnhookEditNotifications(_view);
 
+        ClearValidationState();   // the old view's items: their validation state goes with them
         _view = source as DataGridCollectionView ?? new DataGridCollectionView(source);
         _view.ItemProperties.CollectionChanged += OnItemPropertiesChanged;
         _view.CollectionChanged += OnViewItemsChanged;
@@ -2190,6 +2191,17 @@ public partial class KeplerGrid : TemplatedControl
             case NotifyCollectionChangedAction.Remove:
                 _selection.ItemsRemoved(e.OldStartingIndex, e.OldItems?.Count ?? 0);
                 ShiftCurrentAfterRemove(e.OldStartingIndex, e.OldItems?.Count ?? 0);
+                if (e.OldItems is not null)
+                {
+                    foreach (var removed in e.OldItems)
+                    {
+                        if (removed is { } item)
+                        {
+                            DropItemValidation(item);
+                        }
+                    }
+                }
+
                 break;
             case NotifyCollectionChangedAction.Replace:
                 if (e.NewItems is { Count: 1 } && e.OldItems is { Count: 1 }
@@ -2226,6 +2238,7 @@ public partial class KeplerGrid : TemplatedControl
             case NotifyCollectionChangedAction.Reset:
                 RemapSelectionByItems();
                 RemapCurrencyByItem();
+                ClearValidationState();   // a refresh invalidates everything the old pass validated
                 break;
         }
 

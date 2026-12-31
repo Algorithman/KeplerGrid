@@ -231,6 +231,28 @@ public class RowContainer : Panel
         }
     }
 
+    /// <summary>Whether the row shows a validation error — any cell's, or the data object's row error. Drives the <c>:error</c> pseudo-class; the grid drives it.</summary>
+    public bool HasValidationError
+    {
+        get;
+        internal set
+        {
+            if (field == value)
+            {
+                return;
+            }
+
+            field = value;
+            PseudoClasses.Set(":error", value);
+        }
+    }
+
+    /// <summary>Whether any of the row's validation errors blocks its commit (a rule error); data-object errors only style.</summary>
+    public bool IsValidationErrorRestrictive { get; internal set; }
+
+    /// <summary>The row's first cell validation error, or <see langword="null"/>; the whole set is on the grid's queries. The grid drives it.</summary>
+    public Validation.CellValidationError? ValidationError { get; internal set; }
+
     /// <summary>The selector pane's marker: the current arrow, or the insertion star on an idle insertion row.</summary>
     private void UpdateSelectorGlyph()
     {

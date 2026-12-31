@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Templates;
 using Avalonia.Media;
+using Avalonia.Styling;
 using KeplerGrid;
 using KeplerGrid.Data;
 
@@ -32,6 +33,26 @@ public class CellContainer : ContentPresenter
     /// <summary>The current-cell frame; <see langword="null"/> for none.</summary>
     public static readonly StyledProperty<IBrush?> CurrentBorderBrushProperty =
         AvaloniaProperty.Register<CellContainer, IBrush?>(nameof(CurrentBorderBrush), defaultValue: new SolidColorBrush(Color.FromArgb(0xFF, 0x00, 0x6C, 0xE0)));
+
+    /// <summary>The frame a validation error paints; the theme feeds it. Errors frame over the current marker.</summary>
+    public static readonly StyledProperty<IBrush?> ValidationErrorBrushProperty =
+        AvaloniaProperty.Register<CellContainer, IBrush?>(nameof(ValidationErrorBrush), defaultValue: new SolidColorBrush(Color.FromArgb(0xFF, 0xD3, 0x2F, 0x2F)));
+
+    /// <summary>Whether the cell shows a validation error. Drives the <c>:error</c> pseudo-class; the grid drives it.</summary>
+    public static readonly StyledProperty<bool> HasValidationErrorProperty =
+        AvaloniaProperty.Register<CellContainer, bool>(nameof(HasValidationError));
+
+    /// <summary>Whether the cell's validation error blocks its row's commit (a rule error), or only styles it (a data-object error).</summary>
+    public static readonly StyledProperty<bool> IsValidationErrorRestrictiveProperty =
+        AvaloniaProperty.Register<CellContainer, bool>(nameof(IsValidationErrorRestrictive));
+
+    /// <summary>The validation error the grid stamped on the cell, or <see langword="null"/>.</summary>
+    public static readonly StyledProperty<Validation.CellValidationError?> ValidationErrorProperty =
+        AvaloniaProperty.Register<CellContainer, Validation.CellValidationError?>(nameof(ValidationError));
+
+    /// <summary>The style the grid applies to invalid cells, inherited from the grid.</summary>
+    public static readonly StyledProperty<Style?> CellErrorStyleProperty =
+        KeplerGrid.CellErrorStyleProperty.AddOwner<CellContainer>();
 
     /// <summary>
     /// The cell's edit buffer: what its editor shows and writes through <see cref="Editing.CellEditorBinding"/>.
@@ -119,6 +140,44 @@ public class CellContainer : ContentPresenter
         set => SetValue(CurrentBorderBrushProperty, value);
     }
 
+    /// <summary>The frame a validation error paints.</summary>
+    public IBrush? ValidationErrorBrush
+    {
+        get => GetValue(ValidationErrorBrushProperty);
+        set => SetValue(ValidationErrorBrushProperty, value);
+    }
+
+    /// <summary>Whether the cell shows a validation error. The grid drives it; a theme styles <c>:error</c>.</summary>
+    public bool HasValidationError
+    {
+        get => GetValue(HasValidationErrorProperty);
+        set => SetValue(HasValidationErrorProperty, value);
+    }
+
+    /// <summary>Whether the cell's error blocks its row's commit. The grid drives it.</summary>
+    public bool IsValidationErrorRestrictive
+    {
+        get => GetValue(IsValidationErrorRestrictiveProperty);
+        set => SetValue(IsValidationErrorRestrictiveProperty, value);
+    }
+
+    /// <summary>The cell's validation error, or <see langword="null"/>. The grid drives it.</summary>
+    public Validation.CellValidationError? ValidationError
+    {
+        get => GetValue(ValidationErrorProperty);
+        set => SetValue(ValidationErrorProperty, value);
+    }
+
+    /// <summary>The style invalid cells carry; inherited from the grid.</summary>
+    public Style? CellErrorStyle
+    {
+        get => GetValue(CellErrorStyleProperty);
+        set => SetValue(CellErrorStyleProperty, value);
+    }
+
+    /// <summary>The error style this container added to <see cref="Styles"/> — removed again when the error or the style goes.</summary>
+    private Style? _appliedErrorStyle;
+
     /// <summary>The cell's edit buffer — see <see cref="EditValueProperty"/>.</summary>
     public object? EditValue
     {
@@ -179,7 +238,10 @@ public class CellContainer : ContentPresenter
         }
     }
 
-    /// <summary>Applies the selection backdrop and current frame from the themeable brushes; clears them otherwise.</summary>
+    /// <summary>
+    /// Applies the selection backdrop and the frame — a validation error frames over the current
+    /// marker — from the themeable brushes; clears them otherwise.
+    /// </summary>
     private void UpdateChrome()
     {
         if (IsSelected && SelectedBackground is { } selected)
@@ -191,7 +253,12 @@ public class CellContainer : ContentPresenter
             ClearValue(BackgroundProperty);
         }
 
-        if (IsCurrent && CurrentBorderBrush is { } frame)
+        if (HasValidationError && ValidationErrorBrush is { } error)
+        {
+            BorderBrush = error;
+            BorderThickness = new Thickness(1);
+        }
+        else if (IsCurrent && CurrentBorderBrush is { } frame)
         {
             BorderBrush = frame;
             BorderThickness = new Thickness(1);
@@ -200,6 +267,31 @@ public class CellContainer : ContentPresenter
         {
             ClearValue(BorderBrushProperty);
             ClearValue(BorderThicknessProperty);
+        }
+    }
+
+    /// <summary>The inherited error style follows the error: carried while the cell shows one, gone when it clears or the style is unset.</summary>
+    private void UpdateErrorStyle()
+    {
+        if (HasValidationError && CellErrorStyle is { } style)
+        {
+            if (ReferenceEquals(_appliedErrorStyle, style))
+            {
+                return;
+            }
+
+            if (_appliedErrorStyle is not null)
+            {
+                Styles.Remove(_appliedErrorStyle);
+            }
+
+            _appliedErrorStyle = style;
+            Styles.Add(style);
+        }
+        else if (_appliedErrorStyle is not null)
+        {
+            Styles.Remove(_appliedErrorStyle);
+            _appliedErrorStyle = null;
         }
     }
 
@@ -294,15 +386,36 @@ public class CellContainer : ContentPresenter
         ContentTemplate = null;
         IsSelected = false;
         IsCurrent = false;
+        HasValidationError = false;
+        IsValidationErrorRestrictive = false;
+        ValidationError = null;
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
 
-        if (change.Property == SelectedBackgroundProperty || change.Property == CurrentBorderBrushProperty)
+        if (change.Property == SelectedBackgroundProperty || change.Property == CurrentBorderBrushProperty
+            || change.Property == ValidationErrorBrushProperty)
         {
             UpdateChrome();
+        }
+        else if (change.Property == HasValidationErrorProperty)
+        {
+            PseudoClasses.Set(":error", change.GetNewValue<bool>());
+            UpdateChrome();
+            UpdateErrorStyle();
+        }
+        else if (change.Property == CellErrorStyleProperty)
+        {
+            UpdateErrorStyle();
+        }
+        else if (change.Property == ValidationErrorProperty)
+        {
+            // The error is the one source of truth: the flags follow it.
+            var error = change.GetNewValue<Validation.CellValidationError?>();
+            HasValidationError = error is not null;
+            IsValidationErrorRestrictive = error is { IsRestrictive: true };
         }
         else if (change.Property == IsEditingProperty)
         {

@@ -33,6 +33,7 @@
                     <SolidColorBrush x:Key="KeplerGridParseErrorBrush" Color="#FFCD5C5C" />
                     <SolidColorBrush x:Key="KeplerGridDropMarkBrush" Color="#FF808080" />
                     <SolidColorBrush x:Key="KeplerGridEditingCellBrush" Color="#FF006CE0" />
+                    <SolidColorBrush x:Key="KeplerGridCellErrorBrush" Color="#FFD32F2F" />
                 </ResourceDictionary>
 
                 <ResourceDictionary x:Key="Dark">
@@ -53,6 +54,7 @@
                     <SolidColorBrush x:Key="KeplerGridParseErrorBrush" Color="#FFE57373" />
                     <SolidColorBrush x:Key="KeplerGridDropMarkBrush" Color="#FFAAAAAA" />
                     <SolidColorBrush x:Key="KeplerGridEditingCellBrush" Color="#FF60CDFF" />
+                    <SolidColorBrush x:Key="KeplerGridCellErrorBrush" Color="#FFE57373" />
                 </ResourceDictionary>
 
             </ResourceDictionary.ThemeDictionaries>
@@ -67,6 +69,15 @@
     <Style Selector="kgc|CellContainer">
         <Setter Property="SelectedBackground" Value="{DynamicResource KeplerGridSelectedCellBrush}" />
         <Setter Property="CurrentBorderBrush" Value="{DynamicResource KeplerGridCurrentCellBrush}" />
+        <Setter Property="ValidationErrorBrush" Value="{DynamicResource KeplerGridCellErrorBrush}" />
+    </Style>
+
+    <!--
+      Validation. A cell with an error frames in the error brush (over the current marker);
+      the row's selector marker turns the same when the row carries an error.
+    -->
+    <Style Selector="kgc|RowContainer:error TextBlock.kg-row-selector-glyph">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridCellErrorBrush}" />
     </Style>
 
     <!-- The insertion row's star in the selector pane, in the marker gray -->

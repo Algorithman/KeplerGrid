@@ -94,7 +94,7 @@ public partial class MainWindow : Window
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.HiredOn), Width = new GridLength(110) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Remote), Width = new GridLength(70) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.IsActive), Title = "Active", Width = new GridLength(60), TextAlignment = TextAlignment.Center, CellTemplate = new BoolToCheckMarkTemplate() });
-        Grid.Columns.Add(new Column { FieldName = "Annual", Title = "Annual", Width = new GridLength(100) });   // calculated: display-only
+        Grid.Columns.Add(new Column { FieldName = "Annual", Title = "Annual", Width = new GridLength(100) });   // calculated: values come from QueryValue; sorts by them too
         Grid.Columns.Add(new Column
         {
             FieldName = nameof(SampleEmployee.Email),

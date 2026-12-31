@@ -520,3 +520,29 @@ public class ObservableSortItem : System.ComponentModel.INotifyPropertyChanged
     }
     public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 }
+
+public class CalculatedColumnSortTests
+{
+    [Fact]
+    public void Calculated_unbound_properties_sort_by_their_computed_values()
+    {
+        var view = new DataGridCollectionView(new ObservableCollection<SortItem>(
+            new[]
+            {
+                new SortItem { Id = 1, Age = 30 },
+                new SortItem { Id = 2, Age = 20 },
+                new SortItem { Id = 3, Age = 40 },
+            }));
+        var annual = ItemProperty.Unbound("Annual", typeof(int));
+        annual.QueryValue += (_, e) => e.Value = e.Item is SortItem { Age: var age } ? age * 12 : null;
+        view.ItemProperties.Add(annual);
+
+        Assert.True(view.ToggleSort("Annual"));
+        Assert.Equal(SortDirection.Ascending, view.GetSortDirection("Annual"));
+
+        Assert.Equal(new[] { 20, 30, 40 }, view.OfType<SortItem>().Select(p => p.Age).ToList());
+
+        view.ToggleSort("Annual");
+        Assert.Equal(new[] { 40, 30, 20 }, view.OfType<SortItem>().Select(p => p.Age).ToList());
+    }
+}

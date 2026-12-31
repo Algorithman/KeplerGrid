@@ -205,8 +205,10 @@ public sealed partial class DataGridCollectionView
         property = null;
         if (string.IsNullOrWhiteSpace(propertyName)) return false;
 
+        // Unbound (calculated) properties sort too: their values evaluate per item through
+        // QueryValue, the same reads the filter machinery already relies on.
         property = ItemProperties[propertyName];
-        return property is { AllowSort: true, IsBound: true };
+        return property is { AllowSort: true };
     }
 
     // ---- Applying the sort -------------------------------------------------------------------

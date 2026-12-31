@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main, develop ]
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      # The repository uses the SHA-256 object format, which actions/checkout does not support
+      # yet: its fetch runs with a sha1-assuming client and fails with "couldn't find remote
+      # ref <sha>". A plain git clone negotiates the object format like any other client, so
+      # the checkout is done by hand: clone the default branch, fetch the event's ref, check
+      # out the exact commit.
+      - name: Checkout
+        run: |
+          REPO="${GITHUB_SERVER_URL#https://}/${GITHUB_REPOSITORY}.git"
+          git clone --depth=1 "https://x-access-token:${{ github.token }}@${REPO}" .
+          git fetch --depth=1 origin "$GITHUB_REF"
+          git checkout --force FETCH_HEAD
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          # SDK 11+ is required to build (Avalonia 12 analyzers need Roslyn >= 4.14);
+          # TargetFramework stays net8.0 as the runtime floor.
+          dotnet-version: 11.0.x
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --no-restore --configuration Release
+
+      - name: Test
+        run: dotnet test --no-build --configuration Release

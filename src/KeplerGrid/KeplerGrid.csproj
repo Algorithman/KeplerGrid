@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <Description>High-performance data grid control for Avalonia — behavior-compatible with the classic Xceed WPF DataGrid feature set.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The surfaces' internal seams (selection model, test harness flushes). -->
+    <InternalsVisibleTo Include="KeplerGrid.Tests" />
+    <InternalsVisibleTo Include="KeplerGrid.Tests.Avalonia" />
+  </ItemGroup>
+
+</Project>

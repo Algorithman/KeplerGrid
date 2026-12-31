@@ -1,0 +1,145 @@
+using KeplerGrid.Data;
+
+namespace KeplerGrid.Controls;
+
+/// <summary>
+/// The row provider over a <see cref="DataGridCollectionView"/>. Without grouping, rows are the
+/// view's items and every mapping is the identity. With grouping, the grid hands in the
+/// flattened <see cref="GroupRow"/> walk (headers interleaved, footers filtered out); the
+/// provider then serves that walk and translates between visual rows and the view's item
+/// indexes, which group rows shift. Binding a row refreshes every realized cell from the row's
+/// item, so recycled cells always show their current item — and cells realized mid-flight (a
+/// horizontal scroll) pick their content up from the row they landed on. Group rows get their
+/// callbacks wired per bind, so recycled containers are rewired every realize.
+/// </summary>
+public sealed class ViewRowProvider : IRowProvider
+{
+    private readonly DataGridCollectionView _view;
+    private IReadOnlyList<GroupRow>? _flatRows;
+    private Dictionary<object, int> _visualByItem = new(Data.ReferenceEqualityComparer.Instance);
+
+    /// <summary>Expands or collapses a group whose toggle was clicked; the host refreshes the rows.</summary>
+    public Action<Group>? GroupToggleRequested { get; set; }
+
+    /// <summary>Selects or deselects a group whose header body was clicked.</summary>
+    public Action<Group>? GroupSelectionRequested { get; set; }
+
+    /// <summary>Computes a group's three-state selection coverage for its marker.</summary>
+    public Func<Group, SelectionCoverage>? GroupCoverage { get; set; }
+
+    public ViewRowProvider(DataGridCollectionView view) => _view = view;
+
+    /// <summary>
+    /// Whether the provider synthesizes the grid's insertion row past the data. The grid
+    /// maintains it: shown while its <c>ShowInsertionRow</c> is on and the view has no pending
+    /// new item — during an insertion the pending item itself is the row in that slot.
+    /// </summary>
+    public bool GhostRowVisible { get; set; }
+
+    /// <summary>Whether the insertion row is currently part of the walk.</summary>
+    public bool HasGhostRow => GhostRowVisible && !_view.IsAddingNew;
+
+    /// <summary>The visual row of the insertion row, or <see langword="null"/> when it is not shown.</summary>
+    public int? InsertionRowIndex => HasGhostRow ? Count - 1 : null;
+
+    /// <summary>
+    /// Installs the flattened walk to serve (a footerless list of the view's
+    /// <see cref="DataGridCollectionView.GetVisibleRows"/>); <see langword="null"/> reverts to
+    /// the ungrouped identity mapping.
+    /// </summary>
+    public void SetFlatRows(IReadOnlyList<GroupRow>? rows)
+    {
+        _flatRows = rows;
+        _visualByItem = new Dictionary<object, int>(Data.ReferenceEqualityComparer.Instance);
+        if (rows is not null)
+        {
+            for (var i = 0; i < rows.Count; i++)
+            {
+                var item = rows[i].Item;
+                if (item is not null && !_visualByItem.ContainsKey(item))
+                {
+                    _visualByItem.Add(item, i);
+                }
+            }
+        }
+    }
+
+    public int Count => (_flatRows?.Count ?? _view.Count) + (HasGhostRow ? 1 : 0);
+
+    public object? GetItem(int index) => IsGhostRow(index) ? null
+        : _flatRows is null ? _view[index] : _flatRows[index].Item;
+
+    public RowKind GetRowKind(int index) => IsGhostRow(index) ? RowKind.InsertionRow
+        : _flatRows is null ? RowKind.Item : _flatRows[index].Kind;
+
+    public int? GetItemIndex(int index)
+    {
+        if (IsGhostRow(index))
+        {
+            return null;   // the insertion row has no view item behind it
+        }
+
+        if (_flatRows is null)
+        {
+            return index >= 0 && index < _view.Count ? index : null;
+        }
+
+        var item = _flatRows[index].Item;
+        if (item is null)
+        {
+            return null;
+        }
+
+        var viewIndex = _view.IndexOf(item);
+        return viewIndex >= 0 ? viewIndex : null;
+    }
+
+    public int? GetVisualRow(int viewIndex)
+    {
+        if (viewIndex < 0 || viewIndex >= _view.Count)
+        {
+            return null;
+        }
+
+        if (_flatRows is null)
+        {
+            return viewIndex;
+        }
+
+        return _visualByItem.TryGetValue(_view[viewIndex], out var visual) ? visual : null;
+    }
+
+    private bool IsGhostRow(int index) => HasGhostRow && index == Count - 1;
+
+    public void BindItemRow(RowContainer container, int index)
+    {
+        foreach (var cell in container.Cells)
+        {
+            cell.UpdateContent(container.Item);
+        }
+    }
+
+    /// <summary>Computes the inline stats text a group header shows; the grid owns the configurations.</summary>
+    public Func<Group, string>? GroupStatsText { get; set; }
+
+    public void BindGroupRow(GroupRowContainer container, int index)
+    {
+        var row = _flatRows![index];
+        var group = row.Group!;
+        var property = _view.ItemProperties[group.Description?.PropertyName ?? string.Empty];
+
+        container.Group = group;
+        container.ToggleRequested = GroupToggleRequested;
+        container.SelectionRequested = GroupSelectionRequested;
+        var display = group.Key is null
+            ? AutoFilterDropdown.NullItemText
+            : property?.GetDisplayText(group.Key) ?? group.Key.ToString() ?? string.Empty;
+        container.Bind(
+            group.Level,
+            display,
+            group.ItemCount,
+            group.IsExpanded,
+            GroupCoverage?.Invoke(group) ?? SelectionCoverage.None);
+        container.SetStatsText(GroupStatsText?.Invoke(group) ?? string.Empty);
+    }
+}

@@ -1,0 +1,308 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:kg="using:KeplerGrid"
+        xmlns:kgc="using:KeplerGrid.Controls">
+
+    <!--
+      KeplerGrid classic theme: the look of the classic WPF data grids.
+
+      Top to bottom: a button-face gray group-by bar; a pink filter row of borderless
+      editors, each with a ✕; a light-blue header strip with bold titles, the sorted column
+      in lime with its ▲ pinned to the bottom-right corner; rows alternating white and pale
+      cyan under thin gray grid lines, inside a 1px gray frame. Selection is a soft blue band
+      with a classic blue frame on the current row or cell. A dark counterpart is included so
+      the theme follows the application's ThemeVariant.
+    -->
+
+    <Styles.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="KeplerGridClassicSurfaceBrush" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="KeplerGridClassicFrameBrush" Color="#FF808080" />
+                    <SolidColorBrush x:Key="KeplerGridClassicRowBrush" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="KeplerGridClassicAlternateRowBrush" Color="#FFE0F5F3" />
+                    <SolidColorBrush x:Key="KeplerGridClassicGridLinesBrush" Color="#FFC0C0C0" />
+                    <SolidColorBrush x:Key="KeplerGridClassicTextBrush" Color="#FF000000" />
+                    <SolidColorBrush x:Key="KeplerGridClassicMutedTextBrush" Color="#FF404040" />
+                    <SolidColorBrush x:Key="KeplerGridClassicSelectedRowBrush" Color="#FFCFE2F7" />
+                    <SolidColorBrush x:Key="KeplerGridClassicSelectedCellBrush" Color="#40316AC5" />
+                    <SolidColorBrush x:Key="KeplerGridClassicCurrentBrush" Color="#FF316AC5" />
+                    <SolidColorBrush x:Key="KeplerGridClassicGroupByBrush" Color="#FFD4D0C8" />
+                    <SolidColorBrush x:Key="KeplerGridClassicChipBrush" Color="#FFE8E4DC" />
+                    <SolidColorBrush x:Key="KeplerGridClassicChipBorderBrush" Color="#FF808080" />
+                    <SolidColorBrush x:Key="KeplerGridClassicFilterRowBrush" Color="#FFF8C4CA" />
+                    <SolidColorBrush x:Key="KeplerGridClassicHeaderBrush" Color="#FFC4D9F0" />
+                    <SolidColorBrush x:Key="KeplerGridClassicSortedHeaderBrush" Color="#FF00D000" />
+                    <SolidColorBrush x:Key="KeplerGridClassicSortEndBrush" Color="#FFD00000" />
+                    <SolidColorBrush x:Key="KeplerGridClassicFilterGlyphBrush" Color="#FF204060" />
+                    <SolidColorBrush x:Key="KeplerGridClassicGroupHeaderBrush" Color="#FFD8E4F0" />
+                    <SolidColorBrush x:Key="KeplerGridClassicMarkerBorderBrush" Color="#FF606060" />
+                    <SolidColorBrush x:Key="KeplerGridClassicMarkerCheckedBrush" Color="#FF008000" />
+                    <SolidColorBrush x:Key="KeplerGridClassicMarkerPartialBrush" Color="#80008000" />
+                    <SolidColorBrush x:Key="KeplerGridClassicPopupBrush" Color="#FFFFFFFF" />
+                    <SolidColorBrush x:Key="KeplerGridClassicPopupBorderBrush" Color="#FF808080" />
+                    <SolidColorBrush x:Key="KeplerGridClassicParseErrorBrush" Color="#FFC00000" />
+                    <SolidColorBrush x:Key="KeplerGridClassicDropMarkBrush" Color="#FF000000" />
+                    <SolidColorBrush x:Key="KeplerGridClassicGripBrush" Color="#40000000" />
+                    <SolidColorBrush x:Key="KeplerGridClassicCellErrorBrush" Color="#FFC00000" />
+                    <SolidColorBrush x:Key="KeplerGridSearchMatchBrush" Color="#40FFE08A" />
+                    <SolidColorBrush x:Key="KeplerGridSearchCurrentBrush" Color="#99FFE08A" />
+                </ResourceDictionary>
+
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="KeplerGridClassicSurfaceBrush" Color="#FF1E1E1E" />
+                    <SolidColorBrush x:Key="KeplerGridClassicFrameBrush" Color="#FF606060" />
+                    <SolidColorBrush x:Key="KeplerGridClassicRowBrush" Color="#FF1E1E1E" />
+                    <SolidColorBrush x:Key="KeplerGridClassicAlternateRowBrush" Color="#FF263432" />
+                    <SolidColorBrush x:Key="KeplerGridClassicGridLinesBrush" Color="#FF444444" />
+                    <SolidColorBrush x:Key="KeplerGridClassicTextBrush" Color="#FFE0E0E0" />
+                    <SolidColorBrush x:Key="KeplerGridClassicMutedTextBrush" Color="#FFA0A0A0" />
+                    <SolidColorBrush x:Key="KeplerGridClassicSelectedRowBrush" Color="#FF2E4A78" />
+                    <SolidColorBrush x:Key="KeplerGridClassicSelectedCellBrush" Color="#404A7AC5" />
+                    <SolidColorBrush x:Key="KeplerGridClassicCurrentBrush" Color="#FF6AA6FF" />
+                    <SolidColorBrush x:Key="KeplerGridClassicGroupByBrush" Color="#FF3A3A3A" />
+                    <SolidColorBrush x:Key="KeplerGridClassicChipBrush" Color="#FF4A4A4A" />
+                    <SolidColorBrush x:Key="KeplerGridClassicChipBorderBrush" Color="#FF707070" />
+                    <SolidColorBrush x:Key="KeplerGridClassicFilterRowBrush" Color="#FF5A2E34" />
+                    <SolidColorBrush x:Key="KeplerGridClassicHeaderBrush" Color="#FF2E4A6B" />
+                    <SolidColorBrush x:Key="KeplerGridClassicSortedHeaderBrush" Color="#FF1F8A1F" />
+                    <SolidColorBrush x:Key="KeplerGridClassicSortEndBrush" Color="#FF8A1F1F" />
+                    <SolidColorBrush x:Key="KeplerGridClassicFilterGlyphBrush" Color="#FFB0D0F0" />
+                    <SolidColorBrush x:Key="KeplerGridClassicGroupHeaderBrush" Color="#FF2A3644" />
+                    <SolidColorBrush x:Key="KeplerGridClassicMarkerBorderBrush" Color="#FF909090" />
+                    <SolidColorBrush x:Key="KeplerGridClassicMarkerCheckedBrush" Color="#FF30C030" />
+                    <SolidColorBrush x:Key="KeplerGridClassicMarkerPartialBrush" Color="#8030C030" />
+                    <SolidColorBrush x:Key="KeplerGridClassicPopupBrush" Color="#FF2B2B2B" />
+                    <SolidColorBrush x:Key="KeplerGridClassicPopupBorderBrush" Color="#FF777777" />
+                    <SolidColorBrush x:Key="KeplerGridClassicParseErrorBrush" Color="#FFFF6060" />
+                    <SolidColorBrush x:Key="KeplerGridClassicDropMarkBrush" Color="#FFE0E0E0" />
+                    <SolidColorBrush x:Key="KeplerGridClassicGripBrush" Color="#40E0E0E0" />
+                    <SolidColorBrush x:Key="KeplerGridClassicCellErrorBrush" Color="#FFFF6060" />
+                    <SolidColorBrush x:Key="KeplerGridSearchMatchBrush" Color="#59FFE08A" />
+                    <SolidColorBrush x:Key="KeplerGridSearchCurrentBrush" Color="#99FFE08A" />
+                </ResourceDictionary>
+
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Styles.Resources>
+
+    <!-- The grid frame, the rows' backdrops, the grid lines and the cell padding -->
+    <Style Selector="kg|KeplerGrid">
+        <Setter Property="Background" Value="{DynamicResource KeplerGridClassicSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource KeplerGridClassicFrameBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="RowBackground" Value="{DynamicResource KeplerGridClassicRowBrush}" />
+        <Setter Property="RowBackgroundAlternate" Value="{DynamicResource KeplerGridClassicAlternateRowBrush}" />
+        <Setter Property="AlternatingRows" Value="True" />
+        <Setter Property="GridLinesBrush" Value="{DynamicResource KeplerGridClassicGridLinesBrush}" />
+        <Setter Property="CellPadding" Value="6,0,4,0" />
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+    </Style>
+    <Style Selector="kgc|RowsPresenter">
+        <Setter Property="RowHeight" Value="26" />
+    </Style>
+    <Style Selector="kgc|RowContainer">
+        <Setter Property="SelectedBackground" Value="{DynamicResource KeplerGridClassicSelectedRowBrush}" />
+        <Setter Property="CurrentBorderBrush" Value="{DynamicResource KeplerGridClassicCurrentBrush}" />
+    </Style>
+    <Style Selector="kgc|CellContainer">
+        <Setter Property="SelectedBackground" Value="{DynamicResource KeplerGridClassicSelectedCellBrush}" />
+        <Setter Property="CurrentBorderBrush" Value="{DynamicResource KeplerGridClassicCurrentBrush}" />
+        <Setter Property="ValidationErrorBrush" Value="{DynamicResource KeplerGridClassicCellErrorBrush}" />
+    </Style>
+    <Style Selector="TextBlock.kg-cell-text">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.kg-row-selector-glyph">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicMutedTextBrush}" />
+        <Setter Property="FontSize" Value="8" />
+    </Style>
+    <Style Selector="kgc|RowContainer:insertion TextBlock.kg-row-selector-glyph">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicMutedTextBrush}" />
+        <Setter Property="FontSize" Value="9" />
+    </Style>
+    <Style Selector="kgc|RowContainer:error TextBlock.kg-row-selector-glyph">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicCellErrorBrush}" />
+    </Style>
+
+    <!-- The group-by bar -->
+    <Style Selector="kgc|GroupByPanel">
+        <Setter Property="Background" Value="{DynamicResource KeplerGridClassicGroupByBrush}" />
+        <Setter Property="MinHeight" Value="30" />
+        <Setter Property="ChipBackground" Value="{DynamicResource KeplerGridClassicChipBrush}" />
+        <Setter Property="ChipBorderBrush" Value="{DynamicResource KeplerGridClassicChipBorderBrush}" />
+        <Setter Property="ChipBorderThickness" Value="1" />
+        <Setter Property="ChipCornerRadius" Value="0" />
+        <Setter Property="DropMarkBrush" Value="{DynamicResource KeplerGridClassicDropMarkBrush}" />
+    </Style>
+    <Style Selector="TextBlock.kg-groupby-placeholder">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="Opacity" Value="1" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Margin" Value="8,0,0,0" />
+    </Style>
+    <Style Selector="TextBlock.kg-chip-title">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <!-- The pink filter row: borderless editors, a small ✕ per cell -->
+    <Style Selector="kgc|FilterRowPresenter">
+        <Setter Property="Background" Value="{DynamicResource KeplerGridClassicFilterRowBrush}" />
+        <Setter Property="FilterRowHeight" Value="26" />
+    </Style>
+    <Style Selector="kgc|FilterCell TextBox">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="4,0,0,0" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="CaretBrush" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="kgc|FilterCell CheckBox">
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Margin" Value="4,0,0,0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="Button.kg-clear">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicMutedTextBrush}" />
+        <Setter Property="FontSize" Value="10" />
+    </Style>
+    <Style Selector="kgc|FilterCell">
+        <Setter Property="ParseErrorBorderBrush" Value="{DynamicResource KeplerGridClassicParseErrorBrush}" />
+    </Style>
+
+    <!-- Editing: the cell being edited frames in the classic text color; the editors inside are flat like the filter row's -->
+    <Style Selector="kgc|CellContainer:editing">
+        <Setter Property="CurrentBorderBrush" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+    </Style>
+    <Style Selector="kgc|CellContainer TextBox.kg-editor">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="CaretBrush" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="kgc|CellContainer ComboBox.kg-editor">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="kgc|CellContainer CheckBox.kg-editor">
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <!-- The header strip -->
+    <Style Selector="kgc|HeadersPresenter">
+        <Setter Property="Background" Value="{DynamicResource KeplerGridClassicHeaderBrush}" />
+        <Setter Property="HeaderHeight" Value="36" />
+        <Setter Property="PopupBackground" Value="{DynamicResource KeplerGridClassicPopupBrush}" />
+        <Setter Property="PopupBorderBrush" Value="{DynamicResource KeplerGridClassicPopupBorderBrush}" />
+        <Setter Property="PopupBorderThickness" Value="1" />
+        <Setter Property="DropMarkBrush" Value="{DynamicResource KeplerGridClassicDropMarkBrush}" />
+    </Style>
+    <Style Selector="kgc|HeadersPresenter">
+        <Setter Property="SortedBackgroundStart" Value="{DynamicResource KeplerGridClassicSortedHeaderBrush}" />
+        <Setter Property="SortedBackgroundEnd" Value="{DynamicResource KeplerGridClassicSortEndBrush}" />
+    </Style>
+    <Style Selector="kgc|HeaderContainer">
+        <Setter Property="SortedBackground" Value="{DynamicResource KeplerGridClassicSortedHeaderBrush}" />
+        <Setter Property="SortGlyphVerticalAlignment" Value="Bottom" />
+        <Setter Property="SortGlyphMargin" Value="0,0,6,2" />
+        <Setter Property="FilterActiveForeground" Value="{DynamicResource KeplerGridClassicCurrentBrush}" />
+    </Style>
+    <Style Selector="TextBlock.kg-header-title">
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.kg-sort-glyph">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="9" />
+    </Style>
+    <Style Selector="TextBlock.kg-sort-level">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="9" />
+        <Setter Property="VerticalAlignment" Value="Bottom" />
+        <Setter Property="Margin" Value="2,0,6,2" />
+    </Style>
+    <Style Selector="Button.kg-filter-button">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicFilterGlyphBrush}" />
+        <Setter Property="FontSize" Value="8" />
+    </Style>
+    <Style Selector="Border.kg-grip:pointerover">
+        <Setter Property="Background" Value="{DynamicResource KeplerGridClassicGripBrush}" />
+    </Style>
+    <Style Selector="Border.kg-splitter">
+        <Setter Property="Background" Value="{DynamicResource KeplerGridClassicGripBrush}" />
+    </Style>
+
+    <!-- Group rows -->
+    <Style Selector="kgc|GroupRowContainer">
+        <Setter Property="Background" Value="{DynamicResource KeplerGridClassicGroupHeaderBrush}" />
+        <Setter Property="MarkerBorderBrush" Value="{DynamicResource KeplerGridClassicMarkerBorderBrush}" />
+        <Setter Property="MarkerCheckedBrush" Value="{DynamicResource KeplerGridClassicMarkerCheckedBrush}" />
+        <Setter Property="MarkerPartialBrush" Value="{DynamicResource KeplerGridClassicMarkerPartialBrush}" />
+    </Style>
+    <Style Selector="TextBlock.kg-group-key">
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.kg-group-count">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicMutedTextBrush}" />
+        <Setter Property="Opacity" Value="1" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="Button.kg-group-toggle">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="9" />
+    </Style>
+
+    <!-- The auto-filter popup -->
+    <Style Selector="Border.kg-filter-popup">
+        <Setter Property="CornerRadius" Value="0" />
+    </Style>
+    <Style Selector="CheckBox.kg-dropdown-row">
+        <Setter Property="MinHeight" Value="22" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="Button.kg-dropdown-command">
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="Padding" Value="8,2" />
+    </Style>
+
+    <!-- The stat row -->
+    <Style Selector="kgc|StatRowPresenter">
+        <Setter Property="Background" Value="{DynamicResource KeplerGridClassicGroupByBrush}" />
+    </Style>
+    <Style Selector="TextBlock.kg-stat-label">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicMutedTextBrush}" />
+        <Setter Property="FontSize" Value="11" />
+    </Style>
+    <Style Selector="TextBlock.kg-stat-value">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.kg-group-stats">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicMutedTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+    <!-- The column manager -->
+    <Style Selector="kgc|ColumnManagerPanel">
+        <Setter Property="Background" Value="{DynamicResource KeplerGridClassicGroupByBrush}" />
+    </Style>
+    <Style Selector="TextBlock.kg-manager-bar-text">
+        <Setter Property="FontWeight" Value="Bold" />
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.kg-manager-row-text">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
+</Styles>

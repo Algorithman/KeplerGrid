@@ -116,8 +116,7 @@ public partial class KeplerGrid
             return;
         }
 
-        var rowHeight = _rowsPresenter.RowHeight;
-        var visualRow = Math.Clamp((int)(_rowsPresenter.Offset.Y / Math.Max(1, rowHeight)), 0, Math.Max(0, _view.Count - 1));
+        var visualRow = _rowsPresenter.VisualRowAtOffset(_rowsPresenter.Offset.Y);
         var viewIndex = _provider?.GetItemIndex(visualRow) ?? -1;
         object? item = viewIndex >= 0 ? _view[viewIndex] : null;
 

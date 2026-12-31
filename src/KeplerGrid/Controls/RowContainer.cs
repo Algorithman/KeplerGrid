@@ -81,6 +81,20 @@ public class RowContainer : Panel
         IsVisible = false,
         Classes = { "kg-row-selector-glyph" },
     };
+    private readonly Button _detailToggle = new()
+    {
+        Content = "▶",
+        MinWidth = 18,
+        MinHeight = 18,
+        Padding = new Thickness(1),
+        HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+        VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center,
+        Background = Brushes.Transparent,
+        BorderThickness = new Thickness(0),
+        FontSize = 8,
+        IsVisible = false,
+        Classes = { "kg-detail-toggle" },
+    };
     private readonly CellRegionPanel _fixedCells = new();
     private readonly CellRegionPanel _scrollCells = new();
     private readonly Dictionary<Column, CellContainer> _cells = new();
@@ -305,6 +319,32 @@ public class RowContainer : Panel
         Children.Add(_fixedCells);
         Children.Add(_scrollCells);
         Children.Add(_lines);
+        Children.Add(_detailToggle);   // floats top-left over the first cell; consumes its own press
+
+        _detailToggle.PointerPressed += (_, e) =>
+        {
+            if (Item is not null)
+            {
+                e.Handled = true;   // the toggle click never reaches the selection gesture
+            }
+        };
+        _detailToggle.Click += (_, _) =>
+        {
+            if (Item is not null)
+            {
+                DetailToggleRequested?.Invoke(Item);
+            }
+        };
+    }
+
+    /// <summary>Raised when the row's detail toggle was clicked, with the row's item. Rewired per bind (the group-toggle pattern).</summary>
+    internal Action<object>? DetailToggleRequested { get; set; }
+
+    /// <summary>Shows or hides the row's detail toggle and sets its glyph.</summary>
+    internal void SetDetailToggle(bool visible, bool expanded)
+    {
+        _detailToggle.IsVisible = visible;
+        _detailToggle.Content = expanded ? "▼" : "▶";
     }
 
     /// <summary>Base or alternate backdrop, then the selection overlay.</summary>

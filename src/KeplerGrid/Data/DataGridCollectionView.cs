@@ -106,6 +106,7 @@ public sealed partial class DataGridCollectionView :
         AutoCreateItemProperties = autoCreateItemProperties;
         ItemProperties.ItemType = ItemType = ItemTypeResolver.Resolve(source, itemType);
         RebuildItemProperties();
+        RebuildDetailDescriptions();
         _allItems = EnumerateSource();
         _items = new List<object>(_allItems);
         ListenToProperties();
@@ -146,6 +147,7 @@ public sealed partial class DataGridCollectionView :
         {
             ItemProperties.ItemType = ItemType;
             RebuildItemProperties();
+            RebuildDetailDescriptions();
         }
 
         _items = EnumerateSource();
@@ -244,6 +246,96 @@ public sealed partial class DataGridCollectionView :
         {
             ItemProperties.Add(property);
         }
+    }
+
+    /// <summary>The view's detail relations. Add built-in or custom descriptions; recursive nesting lives on each description's own collection.</summary>
+    public DetailDescriptionCollection DetailDescriptions { get; } = new();
+
+    private bool _autoCreateDetailDescriptions = true;
+
+    /// <summary>
+    /// Whether sub-relationship properties of the item type are discovered as detail
+    /// descriptions automatically. Default <see langword="true"/>. Turning it off removes the
+    /// auto-created descriptions (hand-added ones stay); a hand-added description replaces an
+    /// auto-created one with the same relation name.
+    /// </summary>
+    public bool AutoCreateDetailDescriptions
+    {
+        get => _autoCreateDetailDescriptions;
+        set
+        {
+            if (_autoCreateDetailDescriptions == value)
+            {
+                return;
+            }
+
+            _autoCreateDetailDescriptions = value;
+            RebuildDetailDescriptions();   // off: auto-created descriptions drop; on: the scan re-adds
+        }
+    }
+
+    /// <summary>Raised when the auto-scan adds or removes descriptions (the item type's shape changed).</summary>
+    public event EventHandler? DetailDescriptionsChanged;
+
+    /// <summary>
+    /// Scans the item type for sub-relationship properties and describes them (a property whose
+    /// type is an enumerable — except string and byte[] — or an <see cref="IListSource"/>).
+    /// Hand-added descriptions win by relation name; auto-created ones are marked so the grid's
+    /// configuration sync can drop them when their relation disappears.
+    /// </summary>
+    private void RebuildDetailDescriptions()
+    {
+        if (ItemType == typeof(object) || ItemType is null)
+        {
+            return;
+        }
+
+        var subRelationships = ItemType.GetProperties()
+            .Where(p => IsASubRelationship(p.PropertyType))
+            .Select(p => p.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var changed = false;
+
+        // Auto-created descriptions whose relation is gone from the shape — or all of them when
+        // auto-create is off — are dropped; hand-added ones survive.
+        for (var i = DetailDescriptions.Count - 1; i >= 0; i--)
+        {
+            if (DetailDescriptions[i].IsAutoCreated
+                && (!AutoCreateDetailDescriptions || !subRelationships.Contains(DetailDescriptions[i].RelationName)))
+            {
+                DetailDescriptions.RemoveAt(i);
+                changed = true;
+            }
+        }
+
+        if (AutoCreateDetailDescriptions)
+        {
+            foreach (var name in subRelationships)
+            {
+                if (DetailDescriptions[name] is null)
+                {
+                    DetailDescriptions.Add(new PropertyDetailDescription(name) { IsAutoCreated = true });
+                    changed = true;
+                }
+            }
+        }
+
+        if (changed)
+        {
+            DetailDescriptionsChanged?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private static bool IsASubRelationship(Type type)
+    {
+        var underlying = Nullable.GetUnderlyingType(type) ?? type;
+        if (underlying == typeof(string) || underlying == typeof(byte[]))
+        {
+            return false;
+        }
+
+        return typeof(IEnumerable).IsAssignableFrom(underlying) || typeof(IListSource).IsAssignableFrom(underlying);
     }
 
     // ---- Source tracking -------------------------------------------------------------------

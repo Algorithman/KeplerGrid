@@ -39,6 +39,9 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
     private readonly Dictionary<int, RowContainer> _containers = new();
     private readonly Stack<RowContainer> _pool = new();
+    private readonly Dictionary<int, DetailBandContainer> _detailContainers = new();
+    private readonly Stack<DetailBandContainer> _detailPool = new();
+    private double[]? _rowTops;
     private readonly Dictionary<int, GroupRowContainer> _groupContainers = new();
     private readonly Stack<GroupRowContainer> _groupPool = new();
     private readonly CellPools _cellPools = new();
@@ -107,6 +110,17 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     /// <summary>The currently realized data-row containers (group headers are not included).</summary>
     public IReadOnlyCollection<RowContainer> RealizedRows => _containers.Values;
 
+    /// <summary>The realized detail bands, for tests, automation and hosting surfaces.</summary>
+    public IReadOnlyCollection<DetailBandContainer> RealizedDetailRows => _detailContainers.Values;
+
+    /// <summary>Whether the current walk serves variable-height bands; for tests and tooling.</summary>
+    internal bool HasDetailBandsPublic => _rowTops is not null;
+
+    /// <summary>The cumulative tops; for tests only.</summary>
+    internal double[]? RowTopsProbe => _rowTops;
+
+    internal string RowTopsDump => _rowTops is null ? "null" : string.Join(",", _rowTops);
+
     /// <summary>The currently realized group header containers.</summary>
     public IReadOnlyCollection<GroupRowContainer> RealizedGroupRows => _groupContainers.Values;
 
@@ -116,8 +130,105 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     /// filter change remaps items onto indexes). A kept index can silently alias another item,
     /// so the plan starts clean and the next measure realizes the visible window fresh.
     /// </summary>
+    // ---- Geometry (uniform vs variable) ---------------------------------------------------------
+
+    /// <summary>
+    /// Row geometry: without detail bands every row is `RowHeight` tall and the uniform math
+    /// runs as before; with bands, `_rowTops` carries each row's top and the lookups become
+    /// reads or binary searches over it.
+    /// </summary>
+    private double RowTop(int index)
+    {
+        if (_rowTops is null)
+        {
+            return index * RowHeight;
+        }
+
+        return _rowTops[Math.Clamp(index, 0, _rowTops.Length - 1)];
+    }
+
+    private double RowHeightAt(int index)
+    {
+        if (_rowTops is null)
+        {
+            return RowHeight;
+        }
+
+        var i = Math.Clamp(index, 0, _rowTops.Length - 2);
+        return _rowTops[i + 1] - _rowTops[i];
+    }
+
+    private double TotalHeight => _rowTops is null ? RowCount * RowHeight : _rowTops.Length > 1 ? _rowTops[^1] : 0;
+
+    private int RowAtY(double y)
+    {
+        if (_rowTops is null)
+        {
+            return (int)(y / RowHeight);
+        }
+
+        // The row containing y: the last row whose top is <= y (binary search over the tops).
+        var lo = 0;
+        var hi = Math.Max(0, _rowTops.Length - 2);
+        while (lo < hi)
+        {
+            var mid = (lo + hi + 1) / 2;
+            if (_rowTops[mid] <= y)
+            {
+                lo = mid;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+
+        return lo;
+    }
+
+    internal static string? RebuildDump;
+
+    /// <summary>Rebuilds the cumulative tops from the provider's per-row heights. Walk changes always route here.</summary>
+    private void RebuildRowTops()
+    {
+        var provider = RowProvider;
+        if (this is { } && provider is not null)
+        {
+            var kinds = string.Join(",", Enumerable.Range(0, provider.Count).Select(i => provider.GetRowKind(i)));
+            var rh = RowHeight;
+            RebuildDump = $"count={provider.Count} rowHeight={rh} kinds=[{kinds}]";
+        }
+        if (provider is null || !provider.HasDetailBands || provider.Count == 0)
+        {
+            _rowTops = null;
+            return;
+        }
+
+        var tops = new double[provider.Count + 1];
+        tops[0] = 0;
+        for (var i = 0; i < provider.Count; i++)
+        {
+            var height = provider.GetRowKind(i) == RowKind.DetailBand ? provider.GetDetailHeight(i) : RowHeight;
+            tops[i + 1] = tops[i] + height;
+        }
+
+        _rowTops = tops;
+    }
+
+    /// <summary>The visual row at a pixel offset (the scroll tip's lookup).</summary>
+    internal int VisualRowAtOffset(double y)
+    {
+        if (RowCount == 0)
+        {
+            return -1;
+        }
+
+        return Math.Clamp(RowAtY(y), 0, RowCount - 1);
+    }
+
     public void InvalidateRows()
     {
+        RebuildRowTops();
         ReleaseAll();
         Offset = Offset;   // re-coerce against the new extent (a shrunken row set)
         InvalidateMeasure();
@@ -507,12 +618,12 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     /// <summary>The row/column under a presenter-local point; the row must exist, the column only when over a slot. Presses on the row-selector pane report the <see cref="SelectorColumn"/> sentinel.</summary>
     internal (int Row, int Column)? HitTest(Point position)
     {
-        if (RowHeight <= 0 || position.Y < 0)
+        if (TotalHeight <= 0 || position.Y < 0)
         {
             return null;
         }
 
-        var row = (int)(position.Y / RowHeight);
+        var row = RowAtY(position.Y);
         if (row >= RowCount)
         {
             return null;
@@ -709,6 +820,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         {
             _pinnedItem = null;   // a new view: nothing can be editing against it
             ReleaseAll(force: true);
+            RebuildRowTops();
             InvalidateRows();
         }
         else if (change.Property == RowHeightProperty)
@@ -819,10 +931,12 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         _visibleIndexes = ColumnLayout.GetVisibleIndexes(_slots, _fixedCount, Offset.X, viewportWidth);
         _columnsWidth = ColumnLayout.TotalWidth(_slots);
 
-        var (first, count) = ViewportPlanner.ComputeWindow(Offset.Y, viewportHeight, rowHeight, provider.Count);
+        var (first, count) = _rowTops is null
+            ? ViewportPlanner.ComputeWindow(Offset.Y, viewportHeight, rowHeight, provider.Count)
+            : ViewportPlanner.ComputeVariableWindow(Offset.Y, viewportHeight, _rowTops);
         ExecutePlan(provider, first, count, rowHeight, slotsChanged);
 
-        return new Size(_columnsWidth, count * rowHeight);
+        return new Size(_columnsWidth, RowTop(first + count) - RowTop(first));
     }
 
     protected override Size ArrangeOverride(Size finalSize)
@@ -833,12 +947,13 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
             {
                 RowContainer row => row.Index,
                 GroupRowContainer groupRow => groupRow.Index,
+                DetailBandContainer band => band.Index,
                 _ => -1,
             };
 
             if (index >= 0)
             {
-                child.Arrange(new Rect(0, index * RowHeight, _columnsWidth, RowHeight));
+                child.Arrange(new Rect(0, RowTop(index), _columnsWidth, RowHeightAt(index)));
             }
         }
 
@@ -858,6 +973,11 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         }
 
         foreach (var index in _groupContainers.Keys)
+        {
+            _realizedIndexes.Add(index);
+        }
+
+        foreach (var index in _detailContainers.Keys)
         {
             _realizedIndexes.Add(index);
         }
@@ -884,6 +1004,14 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
                 Children.Remove(groupContainer);
                 groupContainer.Reset();
                 _groupPool.Push(groupContainer);
+            }
+            else if (_detailContainers.Remove(index, out var band))
+            {
+                // Only the shell detaches: the nested grid lives in the grid's cache and is
+                // re-hosted when the band realizes again.
+                Children.Remove(band);
+                band.Reset();
+                _detailPool.Push(band);
             }
         }
 
@@ -934,6 +1062,17 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
                 container.InvalidateMeasure();
                 container.Measure(new Size(_columnsWidth, rowHeight));
             }
+            else if (provider.GetRowKind(index) == RowKind.DetailBand)
+            {
+                var band = _detailPool.TryPop(out var pooled) ? pooled : new DetailBandContainer();
+                band.Index = index;
+                provider.BindDetailRow(band, index);
+
+                _detailContainers[index] = band;
+                Children.Add(band);
+                band.InvalidateMeasure();
+                band.Measure(new Size(_columnsWidth, RowHeightAt(index)));
+            }
             else
             {
                 var container = _groupPool.TryPop(out var pooled) ? pooled : new GroupRowContainer();
@@ -954,13 +1093,52 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         // cell was added or released.
         foreach (var index in plan.Keep)
         {
+            var keptKind = provider.GetRowKind(index);
+            if (keptKind == RowKind.DetailBand)
+            {
+                if (_detailContainers.TryGetValue(index, out var keptBand))
+                {
+                    provider.BindDetailRow(keptBand, index);
+                    keptBand.InvalidateMeasure();
+                    keptBand.Measure(new Size(_columnsWidth, RowHeightAt(index)));
+                }
+                else if (_containers.Remove(index, out var flippedToBand))
+                {
+                    // The index now belongs to a band but a data row was kept under it:
+                    // release the row and realize the band fresh.
+                    flippedToBand.ReleaseCells(_cellPools);
+                    Children.Remove(flippedToBand);
+                    ResetRow(flippedToBand);
+                    _pool.Push(flippedToBand);
+                    if (_detailPool.TryPop(out var freshBand))
+                    {
+                        freshBand.Index = index;
+                        provider.BindDetailRow(freshBand, index);
+                        _detailContainers[index] = freshBand;
+                        Children.Add(freshBand);
+                        freshBand.InvalidateMeasure();
+                        freshBand.Measure(new Size(_columnsWidth, RowHeightAt(index)));
+                    }
+                }
+
+                continue;
+            }
+
+            if (_detailContainers.Remove(index, out var bandReleased))
+            {
+                // The index flipped from a band back to a data row: the shell releases.
+                Children.Remove(bandReleased);
+                bandReleased.Reset();
+                _detailPool.Push(bandReleased);
+            }
+
             if (_containers.TryGetValue(index, out var container))
             {
                 // A row's kind can change under its index: the ghost becomes the pending item's
                 // row when the insertion edit begins (AddNew lands the item in the same visual
                 // slot) and flips back when it ends. Rebuild the cells from scratch — fresh
                 // cells are blank, and an item row is (re)bound below.
-                var isInsertion = provider.GetRowKind(index) == RowKind.InsertionRow;
+                var isInsertion = keptKind == RowKind.InsertionRow;
                 var flipped = container.IsInsertionRow != isInsertion;
                 if (flipped)
                 {
@@ -1039,6 +1217,13 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
         _containers.Clear();
         _groupContainers.Clear();
+        foreach (var band in _detailContainers.Values)
+        {
+            band.Reset();
+            _detailPool.Push(band);
+        }
+
+        _detailContainers.Clear();
         Children.Clear();
         FirstIndex = 0;
 
@@ -1077,7 +1262,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
     // ---- Logical scrolling -------------------------------------------------------------------
 
-    public Size Extent => new(_columnsWidth, RowCount * RowHeight);
+    public Size Extent => new(_columnsWidth, TotalHeight);
 
     public Size Viewport => _viewport;
 
@@ -1107,7 +1292,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     /// </summary>
     internal void BringIntoView(int rowIndex, int? columnIndex)
     {
-        if (_viewport.Height <= 0 || RowHeight <= 0 || RowCount == 0)
+        if (_viewport.Height <= 0 || TotalHeight <= 0 || RowCount == 0)
         {
             return;
         }
@@ -1115,8 +1300,8 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         rowIndex = Math.Clamp(rowIndex, 0, RowCount - 1);
         var x = Offset.X;
         var y = Offset.Y;
-        var top = rowIndex * RowHeight;
-        var bottom = top + RowHeight;
+        var top = RowTop(rowIndex);
+        var bottom = top + RowHeightAt(rowIndex);
         if (top < y)
         {
             y = top;
@@ -1173,7 +1358,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
     public bool BringIntoView(Control target, Rect targetRect)
     {
-        if (_viewport.Height <= 0 || RowHeight <= 0)
+        if (_viewport.Height <= 0 || TotalHeight <= 0)
         {
             return false;
         }

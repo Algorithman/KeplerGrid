@@ -15,7 +15,7 @@ namespace KeplerGrid.Controls;
 public sealed class ViewRowProvider : IRowProvider
 {
     private readonly DataGridCollectionView _view;
-    private IReadOnlyList<GroupRow>? _flatRows;
+    private IReadOnlyList<WalkRow>? _flatRows;
     private Dictionary<object, int> _visualByItem = new(Data.ReferenceEqualityComparer.Instance);
 
     /// <summary>Expands or collapses a group whose toggle was clicked; the host refreshes the rows.</summary>
@@ -47,7 +47,7 @@ public sealed class ViewRowProvider : IRowProvider
     /// <see cref="DataGridCollectionView.GetVisibleRows"/>); <see langword="null"/> reverts to
     /// the ungrouped identity mapping.
     /// </summary>
-    public void SetFlatRows(IReadOnlyList<GroupRow>? rows)
+    public void SetFlatRows(IReadOnlyList<WalkRow>? rows)
     {
         _flatRows = rows;
         _visualByItem = new Dictionary<object, int>(Data.ReferenceEqualityComparer.Instance);
@@ -117,10 +117,55 @@ public sealed class ViewRowProvider : IRowProvider
         {
             cell.UpdateContent(container.Item);
         }
+
+        // The detail toggle: visible when the item offers a visible detail relation and the
+        // grid allows toggling — shown expanded (▼) too, so the user can collapse.
+        if (container.Item is { } item)
+        {
+            var expanded = DetailIsExpanded?.Invoke(item) == true;
+            var hasConfigs = DetailHasVisibleConfigs?.Invoke(item);
+            if (index == 0)
+            {
+                BindDump = $"index=0 hasConfigs={hasConfigs} delegateNull={DetailHasVisibleConfigs is null}";
+            }
+            container.SetDetailToggle(hasConfigs == true, expanded);
+            container.DetailToggleRequested = DetailToggleRequested;
+        }
+        else
+        {
+            container.SetDetailToggle(false, false);
+            container.DetailToggleRequested = null;
+        }
     }
 
     /// <summary>Computes the inline stats text a group header shows; the grid owns the configurations.</summary>
     public Func<Group, string>? GroupStatsText { get; set; }
+
+    /// <summary>Expands or collapses a master item whose detail toggle was clicked; the host rebuilds the walk.</summary>
+    public Action<object>? DetailToggleRequested { get; set; }
+
+    /// <summary>Whether the item's detail is expanded (the toggle's glyph).</summary>
+    public Func<object, bool>? DetailIsExpanded { get; set; }
+
+    /// <summary>Whether the item offers a visible detail configuration (the toggle shows).</summary>
+    public Func<object, bool>? DetailHasVisibleConfigs { get; set; }
+
+    /// <summary>Resolves the item's cached nested grid for a relation; the band re-hosts it.</summary>
+    public Func<object, string, KeplerGrid?>? DetailChildResolver { get; set; }
+
+    internal static string? BindDump;
+
+    public bool HasDetailBands => _flatRows?.Any(r => r.Kind == RowKind.DetailBand) == true;
+
+    public double GetDetailHeight(int index) =>
+        _flatRows is { } rows && rows[index].Detail is { } configuration ? configuration.DetailHeight : 0;
+
+    public void BindDetailRow(DetailBandContainer container, int index)
+    {
+        var row = _flatRows![index];
+        var configuration = row.Detail!;
+        container.Bind(configuration, row.Item, DetailChildResolver?.Invoke(row.Item!, configuration.RelationName));
+    }
 
     public void BindGroupRow(GroupRowContainer container, int index)
     {

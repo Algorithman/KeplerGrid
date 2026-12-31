@@ -49,4 +49,17 @@ public interface IRowProvider
     /// delegates are (re)assigned here, so recycled containers are rewired every realize.
     /// </summary>
     void BindGroupRow(GroupRowContainer container, int index);
+
+    /// <summary>Whether the walk contains detail bands (rows whose height differs from the uniform row height). When <see langword="false"/>, every geometry consumer uses the uniform row height directly.</summary>
+    bool HasDetailBands { get; }
+
+    /// <summary>The band's height at <paramref name="index"/> in pixels. Asked only for <see cref="RowKind.DetailBand"/> rows.</summary>
+    double GetDetailHeight(int index);
+
+    /// <summary>
+    /// Populates <paramref name="container"/> with the detail band of row
+    /// <paramref name="index"/>. Its <see cref="DetailBandContainer.Index"/> is already
+    /// assigned; recycled containers are re-hosted every realize.
+    /// </summary>
+    void BindDetailRow(DetailBandContainer container, int index);
 }

@@ -39,7 +39,9 @@ public enum RowKind
     /// <summary>A group's footer row.</summary>
     GroupFooter,
     /// <summary>The grid's insertion row: a blank placeholder for creating a new item, not backed by a view item.</summary>
-    InsertionRow
+    InsertionRow,
+    /// <summary>A detail band: hosts a nested grid under an expanded master row. Injected by the grid into the walk — the view never produces it.</summary>
+    DetailBand
 }
 
 /// <summary>One row of the flattened display walk: an item, or a group header/footer.</summary>

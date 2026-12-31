@@ -322,6 +322,16 @@ public partial class KeplerGrid : TemplatedControl
             (EventHandler<PointerPressedEventArgs>)((_, e) => OnRowsPointerPressedForDragOut(e)),
             RoutingStrategies.Bubble, handledEventsToo: true);
         _statCells.CollectionChanged += (_, _) => { RecomputeStats(); UpdateStatRowVisibility(); };
+        _detailConfigurations.CollectionChanged += (_, _) =>
+        {
+            if (_syncingDetailConfigurations)
+            {
+                return;   // the sync's own writes do not re-enter it
+            }
+
+            SynchronizeDetailConfigurations();
+            RebuildVisibleRows();
+        };
         SetCurrentValue(StatCellsProperty, _statCells);
         SetCurrentValue(StatValueTextProperty, (System.Func<Data.StatCellConfiguration, string>)(configuration => StatTextOf(configuration)));
         SetCurrentValue(StatAutoValueTextProperty, (System.Func<Column, string>)(column => AutoCountText(column)));
@@ -1186,6 +1196,17 @@ public partial class KeplerGrid : TemplatedControl
         {
             RefreshCellStates();   // the row styles re-stamp at once
         }
+        else if (change.Property == AllowDetailToggleProperty)
+        {
+            if (_provider is ViewRowProvider)
+            {
+                RebuildVisibleRows();   // the walk re-binds: the detail toggles re-stamp at once
+            }
+            else
+            {
+                RefreshCellStates();
+            }
+        }
         else if (change.Property == SelectionUnitProperty)
         {
             // Row and cell selections are different dimensions — switching starts clean.
@@ -1695,7 +1716,7 @@ public partial class KeplerGrid : TemplatedControl
     // ---- Visible-walk navigation --------------------------------------------------------------
 
     /// <summary>The flattened walk the rows surface renders; <see langword="null"/> when ungrouped.</summary>
-    private IReadOnlyList<Data.GroupRow>? _flatRows;
+    private IReadOnlyList<Controls.WalkRow>? _flatRows;
 
     private int WalkRowCount() => _flatRows?.Count ?? _view.Count;
 
@@ -2144,6 +2165,8 @@ public partial class KeplerGrid : TemplatedControl
         UnhookEditNotifications(_view);
 
         ClearValidationState();   // the old view's items: their validation state goes with them
+        DisposeAllDetailGrids();
+        _expandedDetails.Clear();
         _view = source as DataGridCollectionView ?? new DataGridCollectionView(source);
         _view.ItemProperties.CollectionChanged += OnItemPropertiesChanged;
         _view.CollectionChanged += OnViewItemsChanged;
@@ -2154,11 +2177,13 @@ public partial class KeplerGrid : TemplatedControl
         _view.AutoFilterMode = AutoFilterMode;
         _view.MaxGroupLevels = MaxGroupLevels;
         PushGroupDescriptions();   // the guarded overload: the mirror holds off
+        SynchronizeDetailConfigurations();
         RecomputeStats();
         HookSortNotifications(_view);
 
         _provider = new ViewRowProvider(_view);
         WireGroupProvider();
+        WireDetailProvider();
         UpdateInsertionRowAvailability();
         if (_rowsPresenter is not null)
         {
@@ -2201,15 +2226,32 @@ public partial class KeplerGrid : TemplatedControl
         viewProvider.GroupStatsText = GroupStatsText;
     }
 
+    /// <summary>Wires the detail callbacks: toggle, glyph state, band re-hosting.</summary>
+    private void WireDetailProvider()
+    {
+        if (_provider is ViewRowProvider viewProvider)
+        {
+            viewProvider.DetailToggleRequested = OnDetailToggleRequested;
+            viewProvider.DetailIsExpanded = DetailIsExpanded;
+            viewProvider.DetailHasVisibleConfigs = DetailHasVisibleConfigs;
+            viewProvider.DetailChildResolver = DetailChildResolver;
+        }
+    }
+
     /// <summary>The group tree changed (levels, expansion of items, edits): rebuild the flat walk.</summary>
     private void OnViewGroupsChanged(object? sender, EventArgs e) => RebuildVisibleRows();
 
-    /// <summary>Rebuilds the flat display walk and re-realizes the rows surface against it.</summary>
+    /// <summary>
+    /// Rebuilds the flat display walk and re-realizes the rows surface against it. Detail bands
+    /// are injected after every expanded master item's row — one per visible configuration —
+    /// and the walk is materialized when the grid is grouped or any detail is expanded;
+    /// otherwise it stays null and the provider serves the identity mapping.
+    /// </summary>
     private void RebuildVisibleRows()
     {
-        _flatRows = _view.IsGrouped
-            ? _view.GetVisibleRows().Where(r => !r.IsGroupFooter).ToList()
-            : null;
+        var grouped = _view.IsGrouped;
+        var details = HasExpandedDetails && _provider is ViewRowProvider;
+        _flatRows = grouped || details ? BuildWalk() : null;
         if (_provider is ViewRowProvider viewProvider)
         {
             viewProvider.SetFlatRows(_flatRows);
@@ -2217,6 +2259,31 @@ public partial class KeplerGrid : TemplatedControl
 
         _rowsPresenter?.InvalidateRows();
         RefreshCurrentVisualRow();
+    }
+
+    /// <summary>The walk: group headers and items from the view's visible rows, plus a detail band after each expanded item.</summary>
+    private List<Controls.WalkRow> BuildWalk()
+    {
+        var walk = new List<Controls.WalkRow>();
+        var expandable = _view.DetailDescriptions.Count > 0;   // AllowDetailToggle gates the toggle UI, not the bands
+        foreach (var row in _view.GetVisibleRows())
+        {
+            if (!row.IsGroupFooter)
+            {
+                walk.Add(new Controls.WalkRow(row.Kind, row.Item, row.Group, row.Level));
+            }
+
+            if (expandable && row.IsItem && row.Item is not null && _expandedDetails.Contains(row.Item))
+            {
+                var level = row.Level + 1;
+                foreach (var configuration in ResolveVisibleConfigurations(row.Item))
+                {
+                    walk.Add(new Controls.WalkRow(RowKind.DetailBand, row.Item, row.Group, level, configuration));
+                }
+            }
+        }
+
+        return walk;
     }
 
     /// <summary>Body click on a group header: none/partial coverage selects the group's rows, full coverage deselects them.</summary>
@@ -2443,6 +2510,7 @@ public partial class KeplerGrid : TemplatedControl
     private void OnViewItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         UpdateInsertionRowAvailability();   // AddNew (ours or the app's) hides the ghost; its cancel or a refresh brings it back
+        var detailsLive = HasExpandedDetails && _provider is ViewRowProvider;
         var inPlace = false;
         switch (e.Action)
         {
@@ -2460,6 +2528,10 @@ public partial class KeplerGrid : TemplatedControl
                         if (removed is { } item)
                         {
                             DropItemValidation(item);
+                            if (_expandedDetails.Remove(item))
+                            {
+                                DisposeDetailGrids(item);
+                            }
                         }
                     }
                 }
@@ -2501,7 +2573,13 @@ public partial class KeplerGrid : TemplatedControl
                 RemapSelectionByItems();
                 RemapCurrencyByItem();
                 ClearValidationState();   // a refresh invalidates everything the old pass validated
+                DisposeAllDetailGrids();
                 break;
+        }
+
+        if (detailsLive)
+        {
+            RebuildVisibleRows();   // detail bands follow their (shifted) masters
         }
 
         // The editing row follows its item to wherever the view put it, before anything is

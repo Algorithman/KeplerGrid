@@ -84,4 +84,58 @@ public static class ViewportPlanner
 
         return (first, count);
     }
+
+    /// <summary>
+    /// The variable-height sibling of <see cref="ComputeWindow"/>: <paramref name="rowTops"/>
+    /// holds each row's top offset (length rowCount + 1, rowTops[0] == 0, rowTops[^1] == total
+    /// height), so detail bands of arbitrary height contribute their real size. The window is
+    /// the first row containing or following <paramref name="offsetY"/> plus every row
+    /// intersecting the viewport — a partially visible band counts.
+    /// </summary>
+    public static (int First, int Count) ComputeVariableWindow(double offsetY, double viewportHeight, double[] rowTops)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(offsetY);
+        ArgumentOutOfRangeException.ThrowIfNegative(viewportHeight);
+        ArgumentNullException.ThrowIfNull(rowTops);
+        if (rowTops.Length < 2)
+        {
+            throw new ArgumentException("rowTops must hold rowCount + 1 entries.", nameof(rowTops));
+        }
+
+        var rowCount = rowTops.Length - 1;
+
+        // The first row whose top is >= offsetY: the upper bound over the tops (rowTops is
+        // non-decreasing).
+        var lo = 0;
+        var hi = rowCount;
+        while (lo < hi)
+        {
+            var mid = (lo + hi) / 2;
+            if (rowTops[mid + 1] <= offsetY)
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+
+        var first = Math.Min(lo, Math.Max(0, rowCount - 1));
+        if (rowTops[rowCount] <= offsetY || viewportHeight <= 0)
+        {
+            return (first, 0);   // the offset is past the last row, or there is nothing to see
+        }
+
+        var bottom = offsetY + viewportHeight;
+        var count = 1;
+        var next = first + 1;
+        while (next < rowCount && rowTops[next] < bottom)
+        {
+            count++;
+            next++;
+        }
+
+        return (first, count);
+    }
 }

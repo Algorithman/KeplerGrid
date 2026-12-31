@@ -216,3 +216,56 @@ public class ViewportPlannerTests
         Assert.Empty(plan.Release);
     }
 }
+
+// ---- ComputeVariableWindow --------------------------------------------------------------------
+
+public class ComputeVariableWindowTests
+{
+    /// <summary>rowTops for [24, 180 (band), 24, 24]: tops = 0, 24, 204, 228, 252.</summary>
+    private static readonly double[] Tops = [0, 24, 204, 228, 252];
+
+    [Fact]
+    public void A_zero_offset_starts_at_the_first_row()
+    {
+        Assert.Equal((0, 2), ViewportPlanner.ComputeVariableWindow(0, 100, Tops));   // row 0 + the band
+    }
+
+    [Fact]
+    public void An_offset_inside_a_band_lands_on_the_band()
+    {
+        Assert.Equal((1, 1), ViewportPlanner.ComputeVariableWindow(100, 100, Tops));   // the band covers the whole viewport
+    }
+
+    [Fact]
+    public void A_partially_visible_band_counts()
+    {
+        // Offset 20: row 0 ends at 24 (partially visible), the band starts at 24.
+        var (first, count) = ViewportPlanner.ComputeVariableWindow(20, 10, Tops);
+        Assert.Equal(0, first);
+        Assert.Equal(2, count);
+    }
+
+    [Fact]
+    public void A_short_tail_clamps()
+    {
+        Assert.Equal((3, 1), ViewportPlanner.ComputeVariableWindow(228, 500, Tops));   // only the last row remains
+    }
+
+    [Fact]
+    public void A_viewport_taller_than_the_extent_yields_everything()
+    {
+        Assert.Equal((0, 4), ViewportPlanner.ComputeVariableWindow(0, 1000, Tops));
+    }
+
+    [Fact]
+    public void A_zero_viewport_yields_no_rows()
+    {
+        Assert.Equal((0, 0), ViewportPlanner.ComputeVariableWindow(0, 0, Tops));
+    }
+
+    [Fact]
+    public void An_offset_past_the_end_clamps_to_the_last_row_with_a_zero_count()
+    {
+        Assert.Equal((3, 0), ViewportPlanner.ComputeVariableWindow(252, 100, Tops));
+    }
+}

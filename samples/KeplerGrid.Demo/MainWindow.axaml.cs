@@ -44,6 +44,16 @@ public partial class MainWindow : Window
         Grid.LoadUserSettings();
         Closing += (_, _) => Grid.SaveUserSettings();
 
+        // Master-detail: each employee exposes Certifications; expanding a row hosts a nested
+        // grid with its own columns (recursive: the nested grid's DetailConfigurations would
+        // configure the certifications' own details).
+        Grid.View.DetailDescriptions.Add(new PropertyDetailDescription(nameof(SampleEmployee.Certifications)));
+        var certificationsConfiguration = new DetailConfiguration("Certifications") { Title = "Certifications", DetailHeight = 140 };
+        certificationsConfiguration.Columns.Add(new Column { FieldName = "Name", Width = new GridLength(160) });
+        certificationsConfiguration.Columns.Add(new Column { FieldName = "IssuedBy", Title = "Issued by", Width = new GridLength(140) });
+        certificationsConfiguration.Columns.Add(new Column { FieldName = "Year", Width = new GridLength(70) });
+        Grid.DetailConfigurations.Add(certificationsConfiguration);
+
         // A stat row under the data: one function per column, computed over the filtered items;
         // the "Statistics…" context-menu entry adds and removes cells.
         Grid.StatCells.Add(new StatCellConfiguration(Grid.View.ItemProperties[nameof(SampleEmployee.Age)]!, Stats.Average(Grid.View.ItemProperties[nameof(SampleEmployee.Age)]!)) { Format = "N1", Label = "Avg age", LabelPlacement = StatLabelPlacement.LabelBesideValue });
@@ -175,6 +185,17 @@ public partial class MainWindow : Window
                 IsActive = random.Next(4) != 0,
                 Email = $"{first}.{last}@keplergrid.dev".ToLowerInvariant(),
             });
+            var employee = employees[^1];
+            var certificationCount = random.Next(4);
+            for (var c = 0; c < certificationCount; c++)
+            {
+                employee.Certifications.Add(new Certification
+                {
+                    Name = $"{(EmployeeTitle)c} certification",
+                    IssuedBy = Departments[random.Next(Departments.Length)].Title,
+                    Year = 2015 + random.Next(11),
+                });
+            }
         }
 
         return employees;
@@ -348,6 +369,13 @@ public partial class MainWindow : Window
 }
 
 /// <summary>The demo's sample row: a mix of shapes so sorting shows typed comparisons. Notifies, so the grid sees edits.</summary>
+public class Certification
+{
+    public string Name { get; set; } = "";
+    public string IssuedBy { get; set; } = "";
+    public int Year { get; set; }
+}
+
 public class SampleEmployee : INotifyPropertyChanged
 {
     private string _name = "";
@@ -386,6 +414,9 @@ public class SampleEmployee : INotifyPropertyChanged
     public int? Bonus { get => _bonus; set => Set(ref _bonus, value); }
 
     public string Email { get => _email; set => Set(ref _email, value); }
+
+    /// <summary>The master-detail relation: each employee's certifications (nested grid rows).</summary>
+    public List<Certification> Certifications { get; } = new();
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

@@ -34,7 +34,7 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 
 **Data**
 - Foreign-key lookups (show display values everywhere, edit via combo boxes)
-- Master-detail nested grids *(TODO — Tier 3)*
+- Master-detail: expanding a master row hosts a nested grid with its own columns, recursively nestable; lazy-load hooks and cancelable expansion
 - Selection: row or cell unit, ranges, group selection
 - Clipboard copy (Ctrl+C) as text, CSV and HTML at once, with replaceable per-format exporters; drag selected content out (opt-in)
 - Built-in search (Ctrl+F): incremental, debounced, highlight matches, expand collapsed groups around hits, F3 navigation

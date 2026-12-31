@@ -30,6 +30,9 @@ public class RowsPresenterTests
         public List<(RowContainer Container, int Index)> Binds { get; } = new();
         public void BindItemRow(RowContainer container, int index) => Binds.Add((container, index));
         public void BindGroupRow(GroupRowContainer container, int index) { }
+        public bool HasDetailBands => false;
+        public double GetDetailHeight(int index) => 0;
+        public void BindDetailRow(DetailBandContainer container, int index) { }
 
         private bool IsGhost(int index) => GhostRow && index == Count - 1;
     }
@@ -516,5 +519,103 @@ public class RowsPresenterTests
         Assert.True(row.IsInsertionRow);
         Assert.Null(row.Item);
         Assert.Equal(-1, row.ItemIndex);
+    }
+}
+
+// ---- Variable heights (detail bands) -----------------------------------------------------------
+
+public class VariableHeightPresenterTests
+{
+    /// <summary>A provider over mixed uniform rows and one tall band.</summary>
+    private sealed class BandProvider : IRowProvider
+    {
+        public List<object> Items { get; } = new() { "Row 0", "Row 1", "Row 2", "Row 3", "Row 4", "Row 5", "Row 6", "Row 7" };
+
+        /// <summary>Row 1 is a band of DetailHeight; the rest are uniform rows.</summary>
+        public double DetailHeight { get; set; } = 120;
+
+        public int Count => Items.Count;
+        public object? GetItem(int index) => GetRowKind(index) == RowKind.DetailBand ? null : Items[index];
+        public RowKind GetRowKind(int index) => index == 1 ? RowKind.DetailBand : RowKind.Item;
+        public int? GetItemIndex(int index) => GetRowKind(index) == RowKind.DetailBand ? null : index;
+        public int? GetVisualRow(int viewIndex) => viewIndex;
+        public bool HasDetailBands => true;
+        public double GetDetailHeight(int index) => DetailHeight;
+        public void BindItemRow(RowContainer container, int index) { }
+        public void BindGroupRow(GroupRowContainer container, int index) { }
+        public void BindDetailRow(DetailBandContainer container, int index) { }
+    }
+
+    private static (Window Window, RowsPresenter Presenter, BandProvider Provider) Host(double height = 160)
+    {
+        var provider = new BandProvider();
+        var presenter = new RowsPresenter { RowProvider = provider, RowHeight = 24 };
+        var window = new Window { Width = 300, Height = height, Content = presenter };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        return (window, presenter, provider);
+    }
+
+    [AvaloniaFact]
+    public void The_extent_sums_uniform_rows_and_band_heights()
+    {
+        var (_, presenter, provider) = Host();
+        Assert.Equal(7 * 24 + provider.DetailHeight, presenter.Extent.Height);   // 168 + 120 = 288
+    }
+
+    [AvaloniaFact]
+    public void The_band_arranges_at_its_cumulative_top()
+    {
+        var (_, presenter, _) = Host();
+        var band = presenter.RealizedDetailRows.Single();
+        Assert.Equal(24, band.Bounds.Top);      // after row 0
+        Assert.Equal(120, band.Bounds.Height);
+    }
+
+    [AvaloniaFact]
+    public void A_uniform_provider_keeps_the_old_geometry_exactly()
+    {
+        var provider = new RowsPresenterTests.TestProvider { Items = Enumerable.Range(0, 10).Select(i => $"Row {i}").Cast<object>().ToList() };
+        var presenter = new RowsPresenter { RowProvider = provider, RowHeight = 24 };
+        var window = new Window { Width = 300, Height = 120, Content = presenter };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(240, presenter.Extent.Height);   // 10 rows * 24, no bands
+        Assert.False(presenter.HasDetailBandsPublic);
+    }
+
+    [AvaloniaFact]
+    public void HitTest_inside_the_band_returns_the_band_row()
+    {
+        var (_, presenter, _) = Host();
+        var hit = presenter.HitTest(new Point(50, 100));   // 100 is inside the band [24, 144]
+        Assert.Equal(1, hit?.Row);
+    }
+
+    [AvaloniaFact]
+    public void Scrolling_realizes_and_releases_the_band_shell()
+    {
+        var (_, presenter, _) = Host(height: 60);   // the initial window covers row 0 + most of the band
+
+        Assert.Single(presenter.RealizedDetailRows);   // the band is in view
+
+        // Scrolling past the band releases its shell; scrolling back re-realizes it.
+        presenter.Offset = new Vector(0, 228);   // rows 6+ only: the band [24,144] is far above
+        Dispatcher.UIThread.RunJobs();
+        Assert.Empty(presenter.RealizedDetailRows);
+
+        presenter.Offset = new Vector(0, 0);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Single(presenter.RealizedDetailRows);
+    }
+
+    [AvaloniaFact]
+    public void BringIntoView_targets_the_cumulative_top()
+    {
+        var (_, presenter, _) = Host(height: 60);
+        presenter.BringIntoView(3, null);   // row 3 top = 24 + 120 + 24 = 168; bottom = 192
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(132, presenter.Offset.Y);   // bottom-aligned to the viewport: 192 - 60 = 132 (the scrollable maximum)
     }
 }

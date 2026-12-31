@@ -349,6 +349,41 @@ public class Column : AvaloniaObject
     internal ColumnCollection? Owner { get; set; }
 
     /// <summary>
+    /// A fresh column carrying this column's presentation (field name, title, width, visibility,
+    /// templates, editing surface, gates) for a nested detail grid — a column instance lives in
+    /// exactly one <see cref="ColumnCollection"/>, so each grid needs its own instances. The
+    /// item property is NOT copied: the nested grid resolves it against its own view.
+    /// </summary>
+    internal Column CloneForDetail()
+    {
+        var clone = new Column
+        {
+            FieldName = FieldName,
+            Title = Title,
+            Width = Width,
+            MinWidth = MinWidth,
+            MaxWidth = MaxWidth,
+            Visible = Visible,
+            CellTemplate = CellTemplate,
+            ReadOnly = ReadOnly,
+            OverrideReadOnlyForInsertion = OverrideReadOnlyForInsertion,
+            CellEditor = CellEditor,
+            CellEditorSelector = CellEditorSelector,
+            CellEditorDisplayConditions = CellEditorDisplayConditions,
+            TextAlignment = TextAlignment,
+            TextTrimming = TextTrimming,
+            TextWrapping = TextWrapping,
+            Tooltip = Tooltip,
+            AllowSort = AllowSort,
+            AllowFilter = AllowFilter,
+            FilterEditorTemplate = FilterEditorTemplate,
+            AutoFilterItemTemplate = AutoFilterItemTemplate,
+            ShowInColumnChooser = ShowInColumnChooser,
+        };
+        return clone;
+    }
+
+    /// <summary>
     /// The column's display position among the grid's columns (0-based). Hidden columns keep
     /// their position. Assigning moves the column within its collection; the value is clamped
     /// to the collection's bounds.

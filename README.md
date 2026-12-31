@@ -11,6 +11,7 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 - Sticky (frozen) headers, footers and group headers while scrolling
 - Fixed columns with a draggable splitter
 - Alternating rows, grid lines, row selector pane, custom content templates per column
+- Column chooser: header right-click menu with clear-sorting and live show/hide; the chooser window stages show/hide/move behind apply/cancel
 
 **Sorting & grouping**
 - Multi-column sorting with sort index shown in headers (`MaxSortLevels`)
@@ -40,7 +41,7 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 
 ## Status
 
-🚧 Early development. Tier 1 is done — table view with recycling, fixed columns, multi-column sort, filter row, auto-filter, grouping, selection and currency, foreign-key display values, theming. Tier 2 is under way: the editing pipeline landed (triggers, type-to-edit, default editors by type, custom editors, templated cells, commit timing, read-only layering, unbound columns), so did the insertion row — an opt-in placeholder row below the data that edits a new item through the same pipeline, with Default/Continuous modes, default seeding, empty-commit discard, `OverrideReadOnlyForInsertion` and opt-in Delete-key removal with confirmation and per-item failure policy — and validation: rules on the grid and columns, `IDataErrorInfo` surfacing, restrictive vs. non-restrictive errors and cascade re-validation. Search, stats, settings persistence and the rest follow.
+🚧 Early development. Tier 1 is done — table view with recycling, fixed columns, multi-column sort, filter row, auto-filter, grouping, selection and currency, foreign-key display values, theming. Tier 2 is under way: the editing pipeline landed (triggers, type-to-edit, default editors by type, custom editors, templated cells, commit timing, read-only layering, unbound columns), so did the insertion row — an opt-in placeholder row below the data that edits a new item through the same pipeline, with Default/Continuous modes, default seeding, empty-commit discard, `OverrideReadOnlyForInsertion` and opt-in Delete-key removal with confirmation and per-item failure policy — validation (rules on the grid and columns, `IDataErrorInfo` surfacing, restrictive vs. non-restrictive errors, cascade re-validation) and the column chooser (header right-click, staged show/hide/move with apply/cancel) followed. Search, stats, settings persistence and the rest follow.
 
 ### Insertion row
 

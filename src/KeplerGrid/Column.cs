@@ -82,6 +82,10 @@ public class Column : AvaloniaObject
     public static readonly StyledProperty<bool> AllowFilterProperty =
         AvaloniaProperty.Register<Column, bool>(nameof(AllowFilter), defaultValue: true);
 
+    /// <summary>Whether the column chooser lists this column. A hidden-from-chooser column keeps its slot and visibility untouched.</summary>
+    public static readonly StyledProperty<bool> ShowInColumnChooserProperty =
+        AvaloniaProperty.Register<Column, bool>(nameof(ShowInColumnChooser), defaultValue: true);
+
     public static readonly StyledProperty<IDataTemplate?> FilterEditorTemplateProperty =
         AvaloniaProperty.Register<Column, IDataTemplate?>(nameof(FilterEditorTemplate));
 
@@ -241,6 +245,13 @@ public class Column : AvaloniaObject
     {
         get => GetValue(AllowFilterProperty);
         set => SetValue(AllowFilterProperty, value);
+    }
+
+    /// <summary>Whether the column chooser lists this column. Default <see langword="true"/>.</summary>
+    public bool ShowInColumnChooser
+    {
+        get => GetValue(ShowInColumnChooserProperty);
+        set => SetValue(ShowInColumnChooserProperty, value);
     }
 
     /// <summary>

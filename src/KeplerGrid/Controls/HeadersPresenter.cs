@@ -166,6 +166,13 @@ public class HeadersPresenter : ColumnLayoutPanel
 
     internal Func<Column, Point, bool>? HeaderDragDropped { get; set; }
 
+    /// <summary>
+    /// A right-click landed on a header: the grid's context surface. Receives the column (or
+    /// <see langword="null"/> off a header's managed area) and the header control to anchor a
+    /// context menu on; the press is consumed either way.
+    /// </summary>
+    internal Action<Column?, Control?>? HeaderRightClicked { get; set; }
+
     private HeaderRegionPanel _fixedHeaders = new();
     private HeaderRegionPanel _scrollHeaders = new();
 
@@ -523,6 +530,17 @@ public class HeadersPresenter : ColumnLayoutPanel
 
     private void OnHeaderPressed(object? sender, PointerPressedEventArgs e)
     {
+        // The right-click is the header's context surface: the grid decides (its built-in
+        // context menu, unless the app's handler cancels). It never starts a drag or a sort.
+        if (_dragHeader is null && _dragColumn is null && !_splitterDragging && e.GetCurrentPoint(this).Properties.IsRightButtonPressed)
+        {
+            // The strip is the anchor, not the header: hiding the right-clicked column
+            // releases the header, and an anchored menu would close mid-pass.
+            HeaderRightClicked?.Invoke(sender is HeaderContainer pressed ? pressed.Column : null, this);
+            e.Handled = true;
+            return;
+        }
+
         if (_dragHeader is not null || _dragColumn is not null || _splitterDragging || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
         {
             return;

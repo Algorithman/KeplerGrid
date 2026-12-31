@@ -1814,6 +1814,7 @@ public partial class KeplerGrid : TemplatedControl
                 _groupByArea is not null && _groupByArea.PreviewHeaderDrop(column, _headersPresenter, point);
             _headersPresenter.HeaderDragDropped = (column, point) =>
                 _groupByArea is not null && _groupByArea.TryDropHeader(column, _headersPresenter, point);
+            _headersPresenter.HeaderRightClicked = OnHeaderContextMenu;
         }
 
         if (_columnManager is not null)
@@ -1842,7 +1843,17 @@ public partial class KeplerGrid : TemplatedControl
     }
 
     /// <summary>A press on the rows takes keyboard focus, so the navigation keys reach the grid.</summary>
-    private void OnRowsPointerPressed(object? sender, PointerPressedEventArgs e) => Focus();
+    private void OnRowsPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        Focus();
+
+        // The rows' context surface: report where the press landed. The chooser is the
+        // header's default action only — a right-click on the rows offers nothing by default.
+        if (e.GetCurrentPoint(null).Properties.IsRightButtonPressed)
+        {
+            OnRowsContextMenu(e);
+        }
+    }
 
     /// <summary>
     /// A pointer gesture landed on the rows: the currency follows it, per the navigation

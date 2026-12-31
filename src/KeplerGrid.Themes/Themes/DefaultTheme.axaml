@@ -34,6 +34,8 @@
                     <SolidColorBrush x:Key="KeplerGridDropMarkBrush" Color="#FF808080" />
                     <SolidColorBrush x:Key="KeplerGridEditingCellBrush" Color="#FF006CE0" />
                     <SolidColorBrush x:Key="KeplerGridCellErrorBrush" Color="#FFD32F2F" />
+                    <SolidColorBrush x:Key="KeplerGridSearchMatchBrush" Color="#40FFD54F" />
+                    <SolidColorBrush x:Key="KeplerGridSearchCurrentBrush" Color="#99FFD54F" />
                 </ResourceDictionary>
 
                 <ResourceDictionary x:Key="Dark">
@@ -55,6 +57,8 @@
                     <SolidColorBrush x:Key="KeplerGridDropMarkBrush" Color="#FFAAAAAA" />
                     <SolidColorBrush x:Key="KeplerGridEditingCellBrush" Color="#FF60CDFF" />
                     <SolidColorBrush x:Key="KeplerGridCellErrorBrush" Color="#FFE57373" />
+                    <SolidColorBrush x:Key="KeplerGridSearchMatchBrush" Color="#59FFD54F" />
+                    <SolidColorBrush x:Key="KeplerGridSearchCurrentBrush" Color="#99FFD54F" />
                 </ResourceDictionary>
 
             </ResourceDictionary.ThemeDictionaries>
@@ -70,6 +74,8 @@
         <Setter Property="SelectedBackground" Value="{DynamicResource KeplerGridSelectedCellBrush}" />
         <Setter Property="CurrentBorderBrush" Value="{DynamicResource KeplerGridCurrentCellBrush}" />
         <Setter Property="ValidationErrorBrush" Value="{DynamicResource KeplerGridCellErrorBrush}" />
+        <Setter Property="MatchBackground" Value="{DynamicResource KeplerGridSearchMatchBrush}" />
+        <Setter Property="CurrentMatchBackground" Value="{DynamicResource KeplerGridSearchCurrentBrush}" />
     </Style>
 
     <!--

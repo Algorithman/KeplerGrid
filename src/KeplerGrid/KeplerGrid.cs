@@ -185,9 +185,40 @@ public partial class KeplerGrid : TemplatedControl
             var dragLayer = new Panel { IsHitTestVisible = false, ClipToBounds = true };
             nameScope.Register("PART_DragLayer", dragLayer);
 
+            // The search strip floats top-right, over the group-by area, while it is open.
+            var searchBox = new TextBox { MinWidth = 220, PlaceholderText = "Search (Ctrl+F)" };
+            var searchCount = new TextBlock { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, Opacity = 0.7 };
+            var searchClose = new Button { Content = "✕", MinWidth = 24 };
+            var searchContent = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
+            searchContent.Children.Add(searchBox);
+            searchContent.Children.Add(searchCount);
+            var searchStripContent = new DockPanel();
+            DockPanel.SetDock(searchClose, Dock.Right);
+            searchStripContent.Children.Add(searchClose);
+            searchStripContent.Children.Add(searchContent);
+            var searchStrip = new Border
+            {
+                IsVisible = false,
+                IsHitTestVisible = true,
+                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top,
+                Margin = new Thickness(0, 4, 12, 0),
+                Padding = new Thickness(8, 4),
+                CornerRadius = new CornerRadius(4),
+                ZIndex = 20,
+                Child = searchStripContent,
+            };
+            searchStrip.Bind(Border.BackgroundProperty, parent.GetResourceObservable("KeplerGridPopupBackgroundBrush"));
+            searchStrip.Bind(Border.BorderBrushProperty, parent.GetResourceObservable("KeplerGridPopupBorderBrush"));
+            searchStrip.BorderThickness = new Thickness(1);
+            nameScope.Register("PART_SearchStrip", searchStrip);
+            searchBox.Bind(TextBox.TextProperty, new Avalonia.Data.Binding(nameof(SearchText)) { Source = parent, Mode = Avalonia.Data.BindingMode.TwoWay });
+            searchClose.Click += (_, _) => parent.CloseSearch();
+
             var overlay = new Panel();
             overlay.Children.Add(layout);
             overlay.Children.Add(dragLayer);
+            overlay.Children.Add(searchStrip);
 
             // The root carries the control's own surface: the theme styles Background, BorderBrush,
             // BorderThickness and CornerRadius on the grid.
@@ -224,6 +255,7 @@ public partial class KeplerGrid : TemplatedControl
     private RowsPresenter? _rowsPresenter;
     private HeadersPresenter? _headersPresenter;
     private FilterRowPresenter? _filterRow;
+    private readonly Data.GroupDescriptionCollection _groupDescriptions = new();
     private GroupByPanel? _groupByArea;
     private ColumnManagerPanel? _columnManager;
     private Panel? _dragLayer;
@@ -237,6 +269,7 @@ public partial class KeplerGrid : TemplatedControl
         _selectedItems = new SelectedItemList(this);
         Focusable = true;
         Columns.CollectionChanged += OnColumnsChanged;
+        _groupDescriptions.CollectionChanged += OnGroupDescriptionsChanged;
         HookSortNotifications(_view);
         _view.CollectionChanged += OnViewItemsChanged;
         _view.GroupsChanged += OnViewGroupsChanged;
@@ -395,8 +428,8 @@ public partial class KeplerGrid : TemplatedControl
         set => SetValue(MaxGroupLevelsProperty, value);
     }
 
-    /// <summary>The grouping levels, outermost first. Adding, moving and removing regroups the view.</summary>
-    public Data.GroupDescriptionCollection GroupDescriptions => _view.GroupDescriptions;
+    /// <summary>The grouping levels, outermost first. Adding, moving and removing regroups the view; the grouping survives an ItemsSource change.</summary>
+    public Data.GroupDescriptionCollection GroupDescriptions => _groupDescriptions;
 
     /// <summary>
     /// When the horizontal scrollbar shows: <see cref="ScrollBarVisibility.Auto"/> shows it when
@@ -1095,6 +1128,10 @@ public partial class KeplerGrid : TemplatedControl
             // A read-only grid hides the insertion row; opening it up brings it back.
             UpdateInsertionRowAvailability();
         }
+        else if (change.Property == SearchTextProperty && _isSearchOpen)
+        {
+            RestartDebounce();   // search-as-you-type, debounced
+        }
         else if (change.Property == SelectionUnitProperty)
         {
             // Row and cell selections are different dimensions — switching starts clean.
@@ -1228,6 +1265,28 @@ public partial class KeplerGrid : TemplatedControl
             {
                 return;
             }
+        }
+
+        // The search: Ctrl+F opens the strip, Esc over it closes, F3 walks the matches.
+        if (e.Key == Key.F && (e.KeyModifiers & KeyModifiers.Control) != 0 && AllowSearch && !IsSearchOpen)
+        {
+            OpenSearch();
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.F3 && _searchMatches.Count > 0)
+        {
+            NextSearchMatch(backwards: (e.KeyModifiers & KeyModifiers.Shift) != 0);
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Key == Key.Escape && _isSearchOpen && _searchStrip?.IsKeyboardFocusWithin == true)
+        {
+            CloseSearch();
+            e.Handled = true;
+            return;
         }
 
         if (e.Key == Key.Delete && IsDeleteCommandEnabled && !EditorPopupIsOpen())
@@ -1785,6 +1844,15 @@ public partial class KeplerGrid : TemplatedControl
         _groupByArea = e.NameScope.Find<GroupByPanel>("PART_GroupByArea");
         _columnManager = e.NameScope.Find<ColumnManagerPanel>("PART_ColumnManager");
         _dragLayer = e.NameScope.Find<Panel>("PART_DragLayer");
+        _searchStrip = e.NameScope.Find<Border>("PART_SearchStrip");
+        _searchBox = _searchStrip?.GetVisualDescendants().OfType<TextBox>().FirstOrDefault();
+        _searchCount = _searchStrip?.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault();
+        if (_searchCount is not null)
+        {
+            SearchCountChanged += UpdateSearchCountLabel;
+        }
+
+        UpdateSearchStrip();
 
         _rowsTransform = new TranslateTransform();
         if (_rowsPresenter is not null)
@@ -2007,6 +2075,7 @@ public partial class KeplerGrid : TemplatedControl
         _view.ItemProperties.CollectionChanged -= OnItemPropertiesChanged;
         _view.CollectionChanged -= OnViewItemsChanged;
         _view.GroupsChanged -= OnViewGroupsChanged;
+        _view.GroupDescriptions.CollectionChanged -= OnViewGroupDescriptionsChanged;
         UnhookEditNotifications(_view);
 
         ClearValidationState();   // the old view's items: their validation state goes with them
@@ -2014,9 +2083,11 @@ public partial class KeplerGrid : TemplatedControl
         _view.ItemProperties.CollectionChanged += OnItemPropertiesChanged;
         _view.CollectionChanged += OnViewItemsChanged;
         _view.GroupsChanged += OnViewGroupsChanged;
+        _view.GroupDescriptions.CollectionChanged += OnViewGroupDescriptionsChanged;
         HookEditNotifications(_view);
         _view.AutoFilterMode = AutoFilterMode;
         _view.MaxGroupLevels = MaxGroupLevels;
+        PushGroupDescriptions();   // the guarded overload: the mirror holds off
         HookSortNotifications(_view);
 
         _provider = new ViewRowProvider(_view);
@@ -2213,6 +2284,86 @@ public partial class KeplerGrid : TemplatedControl
     }
 
     private void OnItemPropertiesChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshColumns();
+
+    /// <summary>
+    /// The grid owns the group descriptions: they survive an ItemsSource change, where the old
+    /// alias straight into the view's collection dropped them on the floor. The flow is
+    /// two-way — the group-by chips edit the view's collection directly, and the mirror keeps
+    /// the grid's copy in step; the flag breaks the echo.
+    /// </summary>
+    private bool _syncingDescriptions;
+
+    private void OnGroupDescriptionsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_syncingDescriptions)
+        {
+            return;
+        }
+
+        _syncingDescriptions = true;
+        try
+        {
+            PushGroupDescriptions();
+        }
+        finally
+        {
+            _syncingDescriptions = false;
+        }
+    }
+
+    /// <summary>Writes the grid's descriptions into the current view's collection, with the mirror held off.</summary>
+    private void PushGroupDescriptions()
+    {
+        _syncingDescriptions = true;
+        try
+        {
+            PushGroupDescriptionsCore();
+        }
+        finally
+        {
+            _syncingDescriptions = false;
+        }
+    }
+
+    private void PushGroupDescriptionsCore()
+    {
+        var view = _view.GroupDescriptions;
+        if (view.SequenceEqual(_groupDescriptions))
+        {
+            return;
+        }
+
+        view.Clear();
+        foreach (var description in _groupDescriptions)
+        {
+            view.Add(description);
+        }
+    }
+
+    private void OnViewGroupDescriptionsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_syncingDescriptions)
+        {
+            return;
+        }
+
+        _syncingDescriptions = true;
+        try
+        {
+            if (!_groupDescriptions.SequenceEqual(_view.GroupDescriptions))
+            {
+                _groupDescriptions.Clear();
+                foreach (var description in _view.GroupDescriptions)
+                {
+                    _groupDescriptions.Add(description);
+                }
+            }
+        }
+        finally
+        {
+            _syncingDescriptions = false;
+        }
+    }
 
     /// <summary>
     /// The view's items changed under the grid (an edit on a live source, a sort or filter

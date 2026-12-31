@@ -46,6 +46,8 @@
                     <SolidColorBrush x:Key="KeplerGridClassicDropMarkBrush" Color="#FF000000" />
                     <SolidColorBrush x:Key="KeplerGridClassicGripBrush" Color="#40000000" />
                     <SolidColorBrush x:Key="KeplerGridClassicCellErrorBrush" Color="#FFC00000" />
+                    <SolidColorBrush x:Key="KeplerGridSearchMatchBrush" Color="#40FFE08A" />
+                    <SolidColorBrush x:Key="KeplerGridSearchCurrentBrush" Color="#99FFE08A" />
                 </ResourceDictionary>
 
                 <ResourceDictionary x:Key="Dark">
@@ -76,6 +78,8 @@
                     <SolidColorBrush x:Key="KeplerGridClassicDropMarkBrush" Color="#FFE0E0E0" />
                     <SolidColorBrush x:Key="KeplerGridClassicGripBrush" Color="#40E0E0E0" />
                     <SolidColorBrush x:Key="KeplerGridClassicCellErrorBrush" Color="#FFFF6060" />
+                    <SolidColorBrush x:Key="KeplerGridSearchMatchBrush" Color="#59FFE08A" />
+                    <SolidColorBrush x:Key="KeplerGridSearchCurrentBrush" Color="#99FFE08A" />
                 </ResourceDictionary>
 
             </ResourceDictionary.ThemeDictionaries>

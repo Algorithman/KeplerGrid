@@ -38,6 +38,22 @@ public class CellContainer : ContentPresenter
     public static readonly StyledProperty<IBrush?> ValidationErrorBrushProperty =
         AvaloniaProperty.Register<CellContainer, IBrush?>(nameof(ValidationErrorBrush), defaultValue: new SolidColorBrush(Color.FromArgb(0xFF, 0xD3, 0x2F, 0x2F)));
 
+    /// <summary>The search-match backdrop; the theme feeds it.</summary>
+    public static readonly StyledProperty<IBrush?> MatchBackgroundProperty =
+        AvaloniaProperty.Register<CellContainer, IBrush?>(nameof(MatchBackground), defaultValue: new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xD5, 0x4F)));
+
+    /// <summary>The stronger backdrop of the match the search currently points at.</summary>
+    public static readonly StyledProperty<IBrush?> CurrentMatchBackgroundProperty =
+        AvaloniaProperty.Register<CellContainer, IBrush?>(nameof(CurrentMatchBackground), defaultValue: new SolidColorBrush(Color.FromArgb(0x99, 0xFF, 0xD5, 0x4F)));
+
+    /// <summary>Whether the cell's value contains the active search text. Drives the <c>:match</c> pseudo-class; the grid drives it.</summary>
+    public static readonly StyledProperty<bool> IsMatchProperty =
+        AvaloniaProperty.Register<CellContainer, bool>(nameof(IsMatch));
+
+    /// <summary>Whether this cell is the match the search currently points at. Drives the <c>:current-match</c> pseudo-class.</summary>
+    public static readonly StyledProperty<bool> IsCurrentMatchProperty =
+        AvaloniaProperty.Register<CellContainer, bool>(nameof(IsCurrentMatch));
+
     /// <summary>Whether the cell shows a validation error. Drives the <c>:error</c> pseudo-class; the grid drives it.</summary>
     public static readonly StyledProperty<bool> HasValidationErrorProperty =
         AvaloniaProperty.Register<CellContainer, bool>(nameof(HasValidationError));
@@ -147,6 +163,34 @@ public class CellContainer : ContentPresenter
         set => SetValue(ValidationErrorBrushProperty, value);
     }
 
+    /// <summary>The search-match backdrop.</summary>
+    public IBrush? MatchBackground
+    {
+        get => GetValue(MatchBackgroundProperty);
+        set => SetValue(MatchBackgroundProperty, value);
+    }
+
+    /// <summary>The current match's backdrop.</summary>
+    public IBrush? CurrentMatchBackground
+    {
+        get => GetValue(CurrentMatchBackgroundProperty);
+        set => SetValue(CurrentMatchBackgroundProperty, value);
+    }
+
+    /// <summary>Whether the cell matches the active search. The grid drives it; a theme styles <c>:match</c>.</summary>
+    public bool IsMatch
+    {
+        get => GetValue(IsMatchProperty);
+        set => SetValue(IsMatchProperty, value);
+    }
+
+    /// <summary>Whether the cell is the search's current match. The grid drives it.</summary>
+    public bool IsCurrentMatch
+    {
+        get => GetValue(IsCurrentMatchProperty);
+        set => SetValue(IsCurrentMatchProperty, value);
+    }
+
     /// <summary>Whether the cell shows a validation error. The grid drives it; a theme styles <c>:error</c>.</summary>
     public bool HasValidationError
     {
@@ -239,14 +283,23 @@ public class CellContainer : ContentPresenter
     }
 
     /// <summary>
-    /// Applies the selection backdrop and the frame — a validation error frames over the current
-    /// marker — from the themeable brushes; clears them otherwise.
+    /// Applies the selection backdrop and the frame — the current search match frames over a
+    /// validation error, which frames over the current marker — from the themeable brushes;
+    /// clears them otherwise. A search match paints its backdrop under a selection.
     /// </summary>
     private void UpdateChrome()
     {
-        if (IsSelected && SelectedBackground is { } selected)
+        if (IsCurrentMatch && CurrentMatchBackground is { } currentMatch)
+        {
+            Background = currentMatch;
+        }
+        else if (IsSelected && SelectedBackground is { } selected)
         {
             Background = selected;
+        }
+        else if (IsMatch && MatchBackground is { } match)
+        {
+            Background = match;
         }
         else
         {
@@ -389,6 +442,8 @@ public class CellContainer : ContentPresenter
         HasValidationError = false;
         IsValidationErrorRestrictive = false;
         ValidationError = null;
+        IsMatch = false;
+        IsCurrentMatch = false;
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -396,8 +451,19 @@ public class CellContainer : ContentPresenter
         base.OnPropertyChanged(change);
 
         if (change.Property == SelectedBackgroundProperty || change.Property == CurrentBorderBrushProperty
-            || change.Property == ValidationErrorBrushProperty)
+            || change.Property == ValidationErrorBrushProperty || change.Property == MatchBackgroundProperty
+            || change.Property == CurrentMatchBackgroundProperty)
         {
+            UpdateChrome();
+        }
+        else if (change.Property == IsMatchProperty)
+        {
+            PseudoClasses.Set(":match", change.GetNewValue<bool>());
+            UpdateChrome();
+        }
+        else if (change.Property == IsCurrentMatchProperty)
+        {
+            PseudoClasses.Set(":current-match", change.GetNewValue<bool>());
             UpdateChrome();
         }
         else if (change.Property == HasValidationErrorProperty)

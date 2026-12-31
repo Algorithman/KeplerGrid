@@ -1369,6 +1369,14 @@ public partial class KeplerGrid
                         continue;
                     }
 
+                    // The search's highlight follows the realization: stamping here keeps new
+                    // rows painted as they scroll in.
+                    var columnIndex = Columns.IndexOf(column);
+                    cell.IsMatch = _searchMatchSet.Contains((viewIndex, columnIndex));
+                    cell.IsCurrentMatch = _currentMatchIndex >= 0
+                        && _currentMatchIndex < _searchMatches.Count
+                        && _searchMatches[_currentMatchIndex] == (viewIndex, columnIndex);
+
                     var editor = column.ItemProperty is null ? null : ResolveCellEditor(column, item);
                     cell.EditorTemplate = editor?.EditTemplate;
                     cell.IsReadOnly = IsCellReadOnlyCore(column, item, editor, forInsertion);

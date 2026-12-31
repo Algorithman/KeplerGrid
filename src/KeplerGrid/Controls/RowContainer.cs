@@ -202,6 +202,12 @@ public class RowContainer : Panel
         }
     }
 
+    /// <summary>The item container style the grid last applied to this row (the per-row clone, removed again when the style changes); the grid manages it.</summary>
+    internal Avalonia.Styling.Style? AppliedItemStyle { get; set; }
+
+    /// <summary>The grid-level style the applied clone was built from; the identity marker for re-stamping.</summary>
+    internal Avalonia.Styling.Style? AppliedItemStyleSource { get; set; }
+
     /// <summary>Whether the row is the one being edited. The grid drives it; a theme styles <c>:editing</c>.</summary>
     public bool IsEditing
     {

@@ -11,6 +11,8 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 - Sticky (frozen) headers, footers and group headers while scrolling
 - Fixed columns with a draggable splitter
 - Alternating rows, grid lines, row selector pane, custom content templates per column
+- Scroll tips (row preview while dragging the scrollbar), `ItemContainerStyle(Selector)`
+- Themes: default (light/dark), classic, Zune — one StyleInclude each, swapped live
 - Column chooser: header right-click menu with clear-sorting and live show/hide; the chooser window stages show/hide/move behind apply/cancel
 
 **Sorting & grouping**

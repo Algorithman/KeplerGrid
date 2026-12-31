@@ -274,6 +274,23 @@
         <Setter Property="Padding" Value="8,2" />
     </Style>
 
+    <!-- The stat row -->
+    <Style Selector="kgc|StatRowPresenter">
+        <Setter Property="Background" Value="{DynamicResource KeplerGridClassicGroupByBrush}" />
+    </Style>
+    <Style Selector="TextBlock.kg-stat-label">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicMutedTextBrush}" />
+        <Setter Property="FontSize" Value="11" />
+    </Style>
+    <Style Selector="TextBlock.kg-stat-value">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.kg-group-stats">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridClassicMutedTextBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
     <!-- The column manager -->
     <Style Selector="kgc|ColumnManagerPanel">
         <Setter Property="Background" Value="{DynamicResource KeplerGridClassicGroupByBrush}" />

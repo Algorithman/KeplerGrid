@@ -246,9 +246,14 @@ public partial class MainWindow : Window
 
     private void ApplyPickerTheme()
     {
-        var classic = ThemeBox.SelectedIndex == 1;
-        ApplyTheme(classic ? "ClassicTheme" : "DefaultTheme");
-        AlternatingCheck.IsChecked = classic;   // the classic look alternates rows; the default one does not
+        var name = ThemeBox.SelectedIndex switch
+        {
+            1 => "ClassicTheme",
+            2 => "ZuneTheme",
+            _ => "DefaultTheme",
+        };
+        ApplyTheme(name);
+        AlternatingCheck.IsChecked = ThemeBox.SelectedIndex != 0;   // the classic and zune looks alternate rows
     }
 
     /// <summary>

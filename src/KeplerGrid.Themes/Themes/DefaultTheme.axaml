@@ -78,6 +78,24 @@
         <Setter Property="CurrentMatchBackground" Value="{DynamicResource KeplerGridSearchCurrentBrush}" />
     </Style>
 
+    <!-- The stat row -->
+    <Style Selector="kgc|StatRowPresenter">
+        <Setter Property="Background" Value="{DynamicResource KeplerGridPopupBackgroundBrush}" />
+    </Style>
+    <Style Selector="TextBlock.kg-stat-label">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridAccentBrush}" />
+        <Setter Property="FontSize" Value="11" />
+    </Style>
+    <Style Selector="TextBlock.kg-stat-value">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridAccentBrush}" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="TextBlock.kg-group-stats">
+        <Setter Property="Foreground" Value="{DynamicResource KeplerGridAccentBrush}" />
+        <Setter Property="FontSize" Value="12" />
+    </Style>
+
     <!--
       Validation. A cell with an error frames in the error brush (over the current marker);
       the row's selector marker turns the same when the row carries an error.

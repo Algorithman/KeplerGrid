@@ -1361,6 +1361,7 @@ public partial class KeplerGrid
                 var isEditingRow = state is not null && ReferenceEquals(state.Item, item);
                 var forInsertion = _view.IsAddingNew && ReferenceEquals(item, _view.CurrentAddItem);
                 row.IsEditing = isEditingRow;
+                ApplyItemContainerStyle(row, item);
 
                 foreach (var cell in row.Cells)
                 {

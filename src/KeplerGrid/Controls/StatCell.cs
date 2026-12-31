@@ -1,4 +1,6 @@
 using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -63,6 +65,8 @@ public class StatCell : Panel
     /// <summary>The text the label block actually renders; <see langword="null"/> when the placement hides it.</summary>
     public string? RenderedLabel => _label.IsVisible ? _label.Text : null;
 
+    protected override AutomationPeer OnCreateAutomationPeer() => new ControlAutomationPeer(this);
+
     /// <summary>The position in the strip, aligned with the column's slot.</summary>
     internal double RegionX { get; set; }
 
@@ -80,6 +84,7 @@ public class StatCell : Panel
 
     private void UpdateContent()
     {
+        AutomationProperties.SetName(this, string.Join(": ", new[] { Label, Value }.Where(part => !string.IsNullOrEmpty(part))));
         var placement = LabelPlacement;
         _label.IsVisible = placement != StatLabelPlacement.ValueOnly && !string.IsNullOrEmpty(Label);
         _value.IsVisible = placement != StatLabelPlacement.ValueOnly || true;   // the value always shows

@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Specialized;
 using System.Linq;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -162,6 +163,7 @@ public partial class KeplerGrid : TemplatedControl
             };
             rowsScroll.Bind(ScrollViewer.HorizontalScrollBarVisibilityProperty, parent.GetObservable(HorizontalScrollBarVisibilityProperty));
             rowsScroll.Bind(ScrollViewer.VerticalScrollBarVisibilityProperty, parent.GetObservable(VerticalScrollBarVisibilityProperty));
+            nameScope.Register("PART_RowsScroll", rowsScroll);
 
             // The stat row sits under the rows: one cell per configured column, scrolling in
             // lockstep with the cells. Hidden until statistics are configured.
@@ -201,8 +203,10 @@ public partial class KeplerGrid : TemplatedControl
 
             // The search strip floats top-right, over the group-by area, while it is open.
             var searchBox = new TextBox { MinWidth = 220, PlaceholderText = "Search (Ctrl+F)" };
+            AutomationProperties.SetName(searchBox, "Search");
             var searchCount = new TextBlock { VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, Opacity = 0.7 };
             var searchClose = new Button { Content = "✕", MinWidth = 24 };
+            AutomationProperties.SetName(searchClose, "Close search");
             var searchContent = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
             searchContent.Children.Add(searchBox);
             searchContent.Children.Add(searchCount);
@@ -1178,6 +1182,10 @@ public partial class KeplerGrid : TemplatedControl
             RecomputeStats();
             UpdateStatRowVisibility();
         }
+        else if (change.Property == ItemContainerStyleProperty || change.Property == ItemContainerStyleSelectorProperty)
+        {
+            RefreshCellStates();   // the row styles re-stamp at once
+        }
         else if (change.Property == SelectionUnitProperty)
         {
             // Row and cell selections are different dimensions — switching starts clean.
@@ -1892,6 +1900,10 @@ public partial class KeplerGrid : TemplatedControl
         _dragLayer = e.NameScope.Find<Panel>("PART_DragLayer");
         _statRow = e.NameScope.Find<StatRowPresenter>("PART_StatRow");
         UpdateStatRowVisibility();
+                if (e.NameScope.Find<ScrollViewer>("PART_RowsScroll") is { } rowsScroll)
+        {
+            HookScrollTips(rowsScroll);
+        }
         _searchStrip = e.NameScope.Find<Border>("PART_SearchStrip");
         _searchBox = _searchStrip?.GetVisualDescendants().OfType<TextBox>().FirstOrDefault();
         _searchCount = _searchStrip?.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault();

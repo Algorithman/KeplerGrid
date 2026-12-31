@@ -8,7 +8,7 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 
 **Layout & display**
 - Table view with row recycling and column virtualization for large data sets
-- Sticky (frozen) headers, footers and group headers while scrolling
+- Sticky (frozen) headers while scrolling; the stat row sits fixed under the data *(group-header pinning and scroll-coupled footers: TODO)*
 - Fixed columns with a draggable splitter
 - Alternating rows, grid lines, row selector pane, custom content templates per column
 - Scroll tips (row preview while dragging the scrollbar), `ItemContainerStyle(Selector)`
@@ -18,8 +18,8 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 **Sorting & grouping**
 - Multi-column sorting with sort index shown in headers (`MaxSortLevels`)
 - Drag column headers into the group-by area; reorder levels by dragging chips
-- Hierarchical group-by across master/detail levels
-- Expandable groups with customizable group headers/footers and inline stats
+- Hierarchical group-by across master/detail levels *(TODO — Tier 3)*
+- Expandable groups with customizable group headers and inline stats *(group footers: TODO)*
 
 **Filtering**
 - Filter row with debounced per-column editors and a mini expression syntax (`>`, `<>`, `Contains`, `AND`, `OR`, …)
@@ -34,18 +34,17 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 
 **Data**
 - Foreign-key lookups (show display values everywhere, edit via combo boxes)
-- Master-detail nested grids
+- Master-detail nested grids *(TODO — Tier 3)*
 - Selection: row or cell unit, ranges, group selection
 - Clipboard copy (Ctrl+C) as text, CSV and HTML at once, with replaceable per-format exporters; drag selected content out (opt-in)
 - Built-in search (Ctrl+F): incremental, debounced, highlight matches, expand collapsed groups around hits, F3 navigation
 - Stats/aggregates (count, sum, avg, min, max, …) in a stat row and inline in group headers, with format/culture/label placement and an editor window
 - Settings persistence (`SaveUserSettings`/`LoadUserSettings`) through a host-provided repository: widths, positions, visibility, titles, fixed columns, sorting, grouping, filters, stat cells — scope flag-selectable
-- Settings persistence (column widths, sort, group, filter state)
-- Clipboard export (CSV/HTML), printing and print preview
+- CSV/Excel file export, printing and print preview *(TODO — Tier 3)*
 
 ## Status
 
-🚧 Early development. Tier 1 is done — table view with recycling, fixed columns, multi-column sort, filter row, auto-filter, grouping, selection and currency, foreign-key display values, theming. Tier 2 is under way: the editing pipeline landed (triggers, type-to-edit, default editors by type, custom editors, templated cells, commit timing, read-only layering, unbound columns), so did the insertion row — an opt-in placeholder row below the data that edits a new item through the same pipeline, with Default/Continuous modes, default seeding, empty-commit discard, `OverrideReadOnlyForInsertion` and opt-in Delete-key removal with confirmation and per-item failure policy — validation (rules on the grid and columns, `IDataErrorInfo` surfacing, restrictive vs. non-restrictive errors, cascade re-validation) and the column chooser (header right-click, staged show/hide/move with apply/cancel) followed. Search, stats, settings persistence and the rest follow.
+🚧 Early development. **Tier 1 is done** — table view with recycling, fixed columns, multi-column sort, filter row, auto-filter, grouping, selection and currency, foreign-key display values, theming. **Tier 2 is complete** — the editing pipeline (triggers, type-to-edit, default editors by type, custom editors, commit timing, read-only layering, unbound/calculated columns — which sort and filter by their computed values), the insertion row (Default/Continuous modes, default seeding, empty-commit discard, `OverrideReadOnlyForInsertion`, opt-in Delete-key removal), validation (rules on grid and columns, `IDataErrorInfo`, restrictive vs. non-restrictive, cascade), the column chooser and header context menu, the advanced filter editor, clipboard copy and drag-out, search, the stats UI, settings persistence, scroll tips, item container styles and three themes. **Tier 3 is next** — master-detail, hierarchical group-by, CSV/Excel file export, printing, merged headers, cell spanning, card views; the feature list above marks what is not in yet.
 
 ### Insertion row
 
@@ -84,12 +83,9 @@ xmlns:k="clr-namespace:KeplerGrid;assembly=KeplerGrid"
 
 <k:KeplerGrid ItemsSource="{Binding Orders}"
               MaxSortLevels="16"
-              SelectionUnit="Row">
-    <k:KeplerGrid.FixedHeaders>
-        <k:HierarchicalGroupByControl />
-        <k:FilterRow />
-    </k:KeplerGrid.FixedHeaders>
-</k:KeplerGrid>
+              SelectionUnit="Row"
+              ShowFilterRow="True"
+              ShowColumnManager="True" />
 ```
 
 Cells edit by their type when the grid is not read-only (F2 or typing on the current cell, Enter commits, Escape restores). A column's editor is a template whose data context is the row's item; the control the user edits binds to the cell through `CellEditorBinding`:

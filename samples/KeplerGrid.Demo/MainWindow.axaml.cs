@@ -87,7 +87,12 @@ public partial class MainWindow : Window
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Id), Width = new GridLength(60) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Name), Width = new GridLength(180) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.DepartmentId), Title = "Department", Width = new GridLength(120) });
-        Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Title), Width = new GridLength(90) });
+        Grid.Columns.Add(new Column
+        {
+            FieldName = nameof(SampleEmployee.Title),
+            Width = new GridLength(110),
+            CellTemplate = new TitleCellTemplate(),   // icon + name, an icon and color per title
+        });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Age), Width = new GridLength(60) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Salary), Width = new GridLength(90) });
         Grid.Columns.Add(new Column { FieldName = nameof(SampleEmployee.Bonus), Title = "Bonus", Width = new GridLength(80) });
@@ -400,6 +405,64 @@ public class SampleEmployee : INotifyPropertyChanged
 public record Department(int Id, string Title);
 
 public enum EmployeeTitle { Staff, Senior, Lead, Manager }
+
+/// <summary>
+/// The viewer for <see cref="EmployeeTitle"/>: a vector icon in front of the title's name —
+/// a distinct shape and color per title, so levels read at a glance. The cell template
+/// receives the enum value as its data context (the column's display value).
+/// </summary>
+public sealed class TitleCellTemplate : Avalonia.Controls.Templates.IDataTemplate
+{
+    private static readonly Dictionary<EmployeeTitle, (string Geometry, IBrush Fill)> Icons = new()
+    {
+        [EmployeeTitle.Staff] = ("M 4,0 A 4,4 0 1 1 3.99,0 Z", new SolidColorBrush(Color.FromRgb(0x8A, 0x8A, 0x8A))),     // gray circle
+        [EmployeeTitle.Senior] = ("M 4,0 L 8,4 L 4,8 L 0,4 Z", new SolidColorBrush(Color.FromRgb(0xE6, 0xA8, 0x17))),    // gold diamond
+        [EmployeeTitle.Lead] = ("M 4,0 L 8,8 L 0,8 Z", new SolidColorBrush(Color.FromRgb(0x3B, 0x7D, 0xD8))),            // blue triangle
+        [EmployeeTitle.Manager] = ("M 0,0 H 8 V 8 H 0 Z", new SolidColorBrush(Color.FromRgb(0xC7, 0x38, 0xB8))),         // magenta square
+    };
+
+    public Avalonia.Controls.Control Build(object? param)
+    {
+        var panel = new Avalonia.Controls.StackPanel
+        {
+            Orientation = Avalonia.Layout.Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+        };
+
+        if (param is EmployeeTitle title && Icons.TryGetValue(title, out var icon))
+        {
+            panel.Children.Add(new Avalonia.Controls.Shapes.Path
+            {
+                Data = Avalonia.Media.Geometry.Parse(icon.Geometry),
+                Fill = icon.Fill,
+                Width = 8,
+                Height = 8,
+                Stretch = Avalonia.Media.Stretch.None,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            });
+            panel.Children.Add(new Avalonia.Controls.TextBlock
+            {
+                Text = title.ToString(),
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            });
+        }
+        else
+        {
+            // A null or unknown value shows as plain text.
+            panel.Children.Add(new Avalonia.Controls.TextBlock
+            {
+                Text = param?.ToString() ?? string.Empty,
+                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                Opacity = 0.6,
+            });
+        }
+
+        return panel;
+    }
+
+    public bool Match(object? data) => data is EmployeeTitle;
+}
 
 /// <summary>
 /// The viewer for <see cref="SampleEmployee.IsActive"/>: a checkmark for true, nothing for false.

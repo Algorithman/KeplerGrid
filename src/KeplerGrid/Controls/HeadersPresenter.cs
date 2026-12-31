@@ -41,6 +41,14 @@ public class HeadersPresenter : ColumnLayoutPanel
         AvaloniaProperty.Register<HeadersPresenter, bool>(nameof(ShowSortIndex), defaultValue: true);
 
     /// <summary>The auto-filter popup's surface. Themeable.</summary>
+    /// <summary>The background a primary sorted header paints: the gradient's start.</summary>
+    public static readonly StyledProperty<IBrush?> SortedBackgroundStartProperty =
+        AvaloniaProperty.Register<HeadersPresenter, IBrush?>(nameof(SortedBackgroundStart));
+
+    /// <summary>The background the deepest sort level paints: the gradient's end. Intermediate levels sample the line between start and end.</summary>
+    public static readonly StyledProperty<IBrush?> SortedBackgroundEndProperty =
+        AvaloniaProperty.Register<HeadersPresenter, IBrush?>(nameof(SortedBackgroundEnd));
+
     public static readonly StyledProperty<IBrush?> PopupBackgroundProperty =
         AvaloniaProperty.Register<HeadersPresenter, IBrush?>(nameof(PopupBackground), defaultValue: new SolidColorBrush(Color.FromRgb(0xFA, 0xFA, 0xFA)));
 
@@ -61,6 +69,20 @@ public class HeadersPresenter : ColumnLayoutPanel
     {
         get => GetValue(PopupBackgroundProperty);
         set => SetValue(PopupBackgroundProperty, value);
+    }
+
+    /// <summary>The gradient's start: the primary sort level's background.</summary>
+    public IBrush? SortedBackgroundStart
+    {
+        get => GetValue(SortedBackgroundStartProperty);
+        set => SetValue(SortedBackgroundStartProperty, value);
+    }
+
+    /// <summary>The gradient's end: the deepest sort level's background.</summary>
+    public IBrush? SortedBackgroundEnd
+    {
+        get => GetValue(SortedBackgroundEndProperty);
+        set => SetValue(SortedBackgroundEndProperty, value);
     }
 
     /// <summary>The auto-filter popup's border brush.</summary>
@@ -299,7 +321,39 @@ public class HeadersPresenter : ColumnLayoutPanel
         header.SortDirection = View?.GetSortDirection(fieldName) ?? SortDirection.None;
         var level = View?.SortIndex[fieldName] ?? -1;
         header.SortLevel = ShowSortIndex ? level : -1;
+        ApplySortGradient(header, level);
     }
+
+    /// <summary>
+    /// Samples the sort background off the start→end gradient by the level's depth: the first
+    /// level paints the start color, the deepest the end color, the ones between the line
+    /// between them. Single-level sorts keep the theme's start color; unsorted headers drop the
+    /// local override so the theme's setter rules again.
+    /// </summary>
+    private void ApplySortGradient(HeaderContainer header, int level)
+    {
+        if (header.SortDirection == SortDirection.None || level < 0)
+        {
+            header.ClearValue(HeaderContainer.SortedBackgroundProperty);
+            return;
+        }
+
+        var count = View?.SortDescriptions.Count ?? 0;
+        var start = (SortedBackgroundStart as SolidColorBrush)?.Color;
+        var end = (SortedBackgroundEnd as SolidColorBrush)?.Color;
+        if (count <= 1 || start is null || end is null)
+        {
+            return;   // a single level, or no gradient configured: the theme's brush stays
+        }
+
+        var t = Math.Clamp((double)level / (count - 1), 0, 1);
+        header.SortedBackground = new SolidColorBrush(LerpColor(start.Value, end.Value, t));
+    }
+
+    private static Color LerpColor(Color from, Color to, double t) => Color.FromRgb(
+        (byte)Math.Round(from.R + (to.R - from.R) * t),
+        (byte)Math.Round(from.G + (to.G - from.G) * t),
+        (byte)Math.Round(from.B + (to.B - from.B) * t));
 
     // ---- Auto-filter dropdown ------------------------------------------------------------------
 

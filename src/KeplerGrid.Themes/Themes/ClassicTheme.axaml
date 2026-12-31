@@ -35,6 +35,7 @@
                     <SolidColorBrush x:Key="KeplerGridClassicFilterRowBrush" Color="#FFF8C4CA" />
                     <SolidColorBrush x:Key="KeplerGridClassicHeaderBrush" Color="#FFC4D9F0" />
                     <SolidColorBrush x:Key="KeplerGridClassicSortedHeaderBrush" Color="#FF00D000" />
+                    <SolidColorBrush x:Key="KeplerGridClassicSortEndBrush" Color="#FFD00000" />
                     <SolidColorBrush x:Key="KeplerGridClassicFilterGlyphBrush" Color="#FF204060" />
                     <SolidColorBrush x:Key="KeplerGridClassicGroupHeaderBrush" Color="#FFD8E4F0" />
                     <SolidColorBrush x:Key="KeplerGridClassicMarkerBorderBrush" Color="#FF606060" />
@@ -67,6 +68,7 @@
                     <SolidColorBrush x:Key="KeplerGridClassicFilterRowBrush" Color="#FF5A2E34" />
                     <SolidColorBrush x:Key="KeplerGridClassicHeaderBrush" Color="#FF2E4A6B" />
                     <SolidColorBrush x:Key="KeplerGridClassicSortedHeaderBrush" Color="#FF1F8A1F" />
+                    <SolidColorBrush x:Key="KeplerGridClassicSortEndBrush" Color="#FF8A1F1F" />
                     <SolidColorBrush x:Key="KeplerGridClassicFilterGlyphBrush" Color="#FFB0D0F0" />
                     <SolidColorBrush x:Key="KeplerGridClassicGroupHeaderBrush" Color="#FF2A3644" />
                     <SolidColorBrush x:Key="KeplerGridClassicMarkerBorderBrush" Color="#FF909090" />
@@ -200,6 +202,10 @@
         <Setter Property="PopupBorderBrush" Value="{DynamicResource KeplerGridClassicPopupBorderBrush}" />
         <Setter Property="PopupBorderThickness" Value="1" />
         <Setter Property="DropMarkBrush" Value="{DynamicResource KeplerGridClassicDropMarkBrush}" />
+    </Style>
+    <Style Selector="kgc|HeadersPresenter">
+        <Setter Property="SortedBackgroundStart" Value="{DynamicResource KeplerGridClassicSortedHeaderBrush}" />
+        <Setter Property="SortedBackgroundEnd" Value="{DynamicResource KeplerGridClassicSortEndBrush}" />
     </Style>
     <Style Selector="kgc|HeaderContainer">
         <Setter Property="SortedBackground" Value="{DynamicResource KeplerGridClassicSortedHeaderBrush}" />

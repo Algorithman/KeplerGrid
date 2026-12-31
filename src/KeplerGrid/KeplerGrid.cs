@@ -180,9 +180,18 @@ public partial class KeplerGrid : TemplatedControl
             layout.Children.Add(headersHost);
             layout.Children.Add(rowsScroll);
 
+            // The drag layer floats over every surface: the column drag ghost lives here, above
+            // headers, rows and the group-by area, without being clipped by any host.
+            var dragLayer = new Panel { IsHitTestVisible = false, ClipToBounds = true };
+            nameScope.Register("PART_DragLayer", dragLayer);
+
+            var overlay = new Panel();
+            overlay.Children.Add(layout);
+            overlay.Children.Add(dragLayer);
+
             // The root carries the control's own surface: the theme styles Background, BorderBrush,
             // BorderThickness and CornerRadius on the grid.
-            var root = new Border { Child = layout };
+            var root = new Border { Child = overlay };
             root.Bind(Border.BackgroundProperty, parent.GetObservable(BackgroundProperty));
             root.Bind(Border.BorderBrushProperty, parent.GetObservable(BorderBrushProperty));
             root.Bind(Border.BorderThicknessProperty, parent.GetObservable(BorderThicknessProperty));
@@ -217,6 +226,10 @@ public partial class KeplerGrid : TemplatedControl
     private FilterRowPresenter? _filterRow;
     private GroupByPanel? _groupByArea;
     private ColumnManagerPanel? _columnManager;
+    private Panel? _dragLayer;
+
+    /// <summary>The top overlay the header drag ghost floats in; for tests and hosting surfaces.</summary>
+    internal Panel? DragLayer => _dragLayer;
     private TranslateTransform? _rowsTransform;
 
     public KeplerGrid()
@@ -1754,6 +1767,7 @@ public partial class KeplerGrid : TemplatedControl
         _filterRow = e.NameScope.Find<FilterRowPresenter>("PART_FilterRow");
         _groupByArea = e.NameScope.Find<GroupByPanel>("PART_GroupByArea");
         _columnManager = e.NameScope.Find<ColumnManagerPanel>("PART_ColumnManager");
+        _dragLayer = e.NameScope.Find<Panel>("PART_DragLayer");
 
         _rowsTransform = new TranslateTransform();
         if (_rowsPresenter is not null)
@@ -1815,6 +1829,7 @@ public partial class KeplerGrid : TemplatedControl
             _headersPresenter.HeaderDragDropped = (column, point) =>
                 _groupByArea is not null && _groupByArea.TryDropHeader(column, _headersPresenter, point);
             _headersPresenter.HeaderRightClicked = OnHeaderContextMenu;
+            _headersPresenter.DragGhostLayer = _dragLayer;
         }
 
         if (_columnManager is not null)

@@ -5,7 +5,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using KeplerGrid;
 using KeplerGrid.Data;
 
@@ -172,6 +174,12 @@ public class HeadersPresenter : ColumnLayoutPanel
     /// context menu on; the press is consumed either way.
     /// </summary>
     internal Action<Column?, Control?>? HeaderRightClicked { get; set; }
+
+    /// <summary>
+    /// The overlay panel the drag ghost floats in — the grid's top layer, above headers, rows
+    /// and the group-by area. <see langword="null"/> renders no ghost.
+    /// </summary>
+    internal Panel? DragGhostLayer { get; set; }
 
     private HeaderRegionPanel _fixedHeaders = new();
     private HeaderRegionPanel _scrollHeaders = new();
@@ -572,12 +580,15 @@ public class HeadersPresenter : ColumnLayoutPanel
                 return;
             }
             _dragging = true;
+            ShowDragGhost(position);
         }
 
         // Slot coordinates are logical; the pointer position is screen — map through the region
         // the pointer is over, then through the offset for the scroll region.
         var logicalX = position.X < _fixedWidth ? position.X : position.X + Offset.X;
         _dropIndex = GetDropIndex(logicalX);
+
+        MoveDragGhost(position);
 
         // Over the group-by area? Then it previews there and the strip hides its own mark.
         if (HeaderDragPreview?.Invoke(_dragColumn!, position) == true)
@@ -649,6 +660,101 @@ public class HeadersPresenter : ColumnLayoutPanel
         _dragging = false;
         _splitterDragging = false;
         _dropMark.IsVisible = false;
+        HideDragGhost();
+    }
+
+    // ---- Drag ghost -----------------------------------------------------------------------------
+
+    private Border? _dragGhost;
+    private Vector _ghostGrab;
+
+    /// <summary>
+    /// A copy of the dragged header on a solid, bordered card — built once at drag start and
+    /// moved with the pointer. The card carries the header's title (and its sort badge), on the
+    /// popup theme's backdrop: headers paint no background of their own, so a raw screenshot
+    /// would read as a floating text smear.
+    /// </summary>
+    private void ShowDragGhost(Point position)
+    {
+        if (DragGhostLayer is null || _dragHeader is null)
+        {
+            return;
+        }
+
+        var header = _dragHeader;
+        var size = header.Bounds.Size;
+        if (size.Width <= 0 || size.Height <= 0)
+        {
+            return;
+        }
+
+        // The ghost keeps the grab point under the cursor: the offset from the pointer to the
+        // header's top-left at the moment the drag started.
+        var headerTopLeft = header.TranslatePoint(new Point(0, 0), this) ?? default;
+        _ghostGrab = new Vector(_dragOrigin.X - headerTopLeft.X, _dragOrigin.Y - headerTopLeft.Y);
+
+        var title = new TextBlock
+        {
+            Text = header.Content,
+            VerticalAlignment = VerticalAlignment.Center,
+            Classes = { "kg-header-title" },
+        };
+        var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        content.Children.Add(title);
+        if (header.SortDirection != Data.SortDirection.None)
+        {
+            content.Children.Add(new TextBlock
+            {
+                Text = header.SortDirection == Data.SortDirection.Ascending ? "▲" : "▼",
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(4, 0, 0, 0),
+            });
+        }
+
+        _dragGhost = new Border
+        {
+            Background = PopupBackground,
+            BorderBrush = PopupBorderBrush,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(3),
+            BoxShadow = BoxShadows.Parse("0 3 10 0 #33000000"),
+            Opacity = 0.85,
+            IsHitTestVisible = false,
+            // Explicit size plus the default Stretch alignment centers the card in the layer —
+            // pin it to the layer's corner, the transform does the placing.
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Width = size.Width,
+            Height = size.Height,
+            Padding = new Thickness(8, 2),
+            Child = content,
+            RenderTransform = new TranslateTransform(),
+        };
+        DragGhostLayer.Children.Add(_dragGhost);
+        MoveDragGhost(position);
+    }
+
+    /// <summary>Follows the pointer in the layer's coordinates — raw, the layer's clip handles the edges.</summary>
+    private void MoveDragGhost(Point position)
+    {
+        if (_dragGhost?.RenderTransform is not TranslateTransform translate)
+        {
+            return;
+        }
+
+        var layerPoint = this.TranslatePoint(position, DragGhostLayer!) ?? position;
+        translate.X = layerPoint.X - _ghostGrab.X;
+        translate.Y = layerPoint.Y - _ghostGrab.Y;
+    }
+
+    private void HideDragGhost()
+    {
+        if (_dragGhost is not null && DragGhostLayer is not null)
+        {
+            DragGhostLayer.Children.Remove(_dragGhost);
+        }
+
+        _dragGhost = null;
     }
 
     /// <summary>

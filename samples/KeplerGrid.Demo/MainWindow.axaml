@@ -36,6 +36,7 @@
             <CheckBox x:Name="RowSelectorCheck" Content="Row selector" Margin="0,0,16,0" IsCheckedChanged="OnRowSelectorChanged" />
             <CheckBox x:Name="FilterRowCheck" Content="Filter row" IsChecked="True" Margin="0,0,16,0" IsCheckedChanged="OnFilterRowChanged" />
             <CheckBox x:Name="GroupCheck" Content="Group by Department" Margin="0,0,16,0" IsCheckedChanged="OnGroupChanged" />
+            <CheckBox x:Name="OrdersCheck" Content="Master-detail: orders" Margin="0,0,16,0" IsCheckedChanged="OnOrdersChanged" />
             <CheckBox x:Name="AlternatingCheck" Content="Alternating rows" Margin="0,0,16,0" IsCheckedChanged="OnAlternatingChanged" />
             <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,16,0">
                 <TextBlock VerticalAlignment="Center" Text="Theme:" />
@@ -58,7 +59,7 @@
             </StackPanel>
             <CheckBox x:Name="DeleteKeyCheck" Content="Delete key removes" Margin="0,0,16,0" IsCheckedChanged="OnDeleteKeyChanged" />
             <TextBlock VerticalAlignment="Center" Opacity="0.7"
-                       Text="Drag a header onto the group-by area to group; chips reorder, drag out to remove, click to sort; click a group header to select its rows. Click a header to sort; the ▼ button filters by values; right-click it for clear sorting, quick show/hide, the column chooser and the advanced filter; the filter row parses &gt; 30, a OR b, NOT x, NULL — and a department's title filters on its id (= Engineering); the ▶ toggle on each row expands its certifications (nested grid); Ctrl+F searches (F3 walks the matches); arrows, Tab, PgUp/PgDn navigate; Space toggles selection. With editing on: F2 or typing edits the current cell, Enter commits, Escape restores, Tab walks the editable cells, a click on the current cell edits it; Enter commits and walks on to the next editable cell (past the last one, into the next record's first). With adding on: edit the ★ row to create an employee — Enter commits, Escape discards, an untouched row is thrown away; Continuous restarts a fresh row on Tab/Enter." />
+                       Text="Drag a header onto the group-by area to group; chips reorder, drag out to remove, click to sort; click a group header to select its rows. Click a header to sort; the ▼ button filters by values; right-click it for clear sorting, quick show/hide, the column chooser and the advanced filter; the filter row parses &gt; 30, a OR b, NOT x, NULL — and a department's title filters on its id (= Engineering); the ▶ toggle on each row expands its certifications (nested grid); the &quot;Master-detail: orders&quot; switch swaps in an orders dataset whose lines are fetched lazily on expand; Ctrl+F searches (F3 walks the matches); arrows, Tab, PgUp/PgDn navigate; Space toggles selection. With editing on: F2 or typing edits the current cell, Enter commits, Escape restores, Tab walks the editable cells, a click on the current cell edits it; Enter commits and walks on to the next editable cell (past the last one, into the next record's first). With adding on: edit the ★ row to create an employee — Enter commits, Escape discards, an untouched row is thrown away; Continuous restarts a fresh row on Tab/Enter." />
         </WrapPanel>
 
         <Border Grid.Row="1"

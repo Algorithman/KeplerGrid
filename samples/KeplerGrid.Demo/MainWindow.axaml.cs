@@ -30,44 +30,22 @@ public partial class MainWindow : Window
     private static readonly string[] LastNames =
         ["Bauer", "Costa", "Dietrich", "Eriksen", "Fischer", "Garcia", "Hoffmann", "Ito", "Jansen", "Keller"];
 
+    /// <summary>Which dataset the grid currently shows: the employees or the orders showcase.</summary>
+    private bool _ordersMode;
+
+    /// <summary>The orders showcase: master rows whose lines are fetched lazily on expand.</summary>
+    private static readonly ObservableCollection<OrderRow> Orders = CreateOrders();
+
     public MainWindow()
     {
         InitializeComponent();
-        BuildColumns();
-        Grid.ItemsSource = CreateView(GenerateEmployees(4_000));
-        ConfigureDepartmentLookup();
-        ConfigureCalculatedColumn();
 
         // The grid's layout persists across runs through a file next to the executable.
         Grid.SettingsRepository = new FileSettingsRepository("keplergrid-demo-settings.xml");
         Grid.SettingsKey = "demo";
-        Grid.LoadUserSettings();
-        Closing += (_, _) => Grid.SaveUserSettings();
-
-        // Master-detail: each employee exposes Certifications; expanding a row hosts a nested
-        // grid with its own columns (recursive: the nested grid's DetailConfigurations would
-        // configure the certifications' own details).
-        Grid.View.DetailDescriptions.Add(new PropertyDetailDescription(nameof(SampleEmployee.Certifications)));
-        var certificationsConfiguration = new DetailConfiguration("Certifications") { Title = "Certifications", DetailHeight = 140 };
-        certificationsConfiguration.Columns.Add(new Column { FieldName = "Name", Width = new GridLength(160) });
-        certificationsConfiguration.Columns.Add(new Column { FieldName = "IssuedBy", Title = "Issued by", Width = new GridLength(140) });
-        certificationsConfiguration.Columns.Add(new Column { FieldName = "Year", Width = new GridLength(70) });
-        Grid.DetailConfigurations.Add(certificationsConfiguration);
-
-        // A stat row under the data: one function per column, computed over the filtered items;
-        // the "Statistics…" context-menu entry adds and removes cells.
-        Grid.StatCells.Add(new StatCellConfiguration(Grid.View.ItemProperties[nameof(SampleEmployee.Age)]!, Stats.Average(Grid.View.ItemProperties[nameof(SampleEmployee.Age)]!)) { Format = "N1", Label = "Avg age", LabelPlacement = StatLabelPlacement.LabelBesideValue });
-        Grid.StatCells.Add(new StatCellConfiguration(Grid.View.ItemProperties[nameof(SampleEmployee.Salary)]!, Stats.Sum(Grid.View.ItemProperties[nameof(SampleEmployee.Salary)]!)) { Format = "N0", Label = "Total salary", LabelPlacement = StatLabelPlacement.LabelBesideValue });
-
-        // Excel prefers the HTML clipboard flavor over plain text when both are present, and
-        // its HTML paste turns wrap-text on in every cell. Dropping the format makes Ctrl+C
-        // behave like an Excel-to-Excel copy: plain tab-separated text, no wrap, autofit
-        // works. (Word and Outlook would paste the table look instead — a matter of taste.)
-        Grid.ClipboardExporters.Remove(KeplerGrid.HtmlClipboardFormat);
 
         Grid.AfterSelectionChanged += (_, _) => UpdateStatus();
         Grid.CurrentChanged += (_, _) => UpdateStatus();
-        Grid.View.CollectionChanged += (_, _) => UpdateStatus();   // sort and filter changes re-render the rows
         Grid.CellEditBegun += (_, _) => UpdateStatus();
         Grid.RowEditEnded += (_, _) => UpdateStatus();
         Grid.RowEditCanceled += (_, _) => UpdateStatus();
@@ -85,10 +63,93 @@ public partial class MainWindow : Window
             }
         };
 
+        // Excel prefers the HTML clipboard flavor over plain text when both are present, and
+        // its HTML paste turns wrap-text on in every cell. Dropping the format makes Ctrl+C
+        // behave like an Excel-to-Excel copy: plain tab-separated text, no wrap, autofit
+        // works. (Word and Outlook would paste the table look instead — a matter of taste.)
+        Grid.ClipboardExporters.Remove(KeplerGrid.HtmlClipboardFormat);
+
         // The picker starts on the classic look; the application included the default one.
         ThemeBox.SelectionChanged += OnThemeChanged;
         InsertionModeBox.SelectionChanged += OnInsertionModeChanged;   // wired here: the XAML's SelectedIndex fires before Grid exists
+
+        WireDataset(OrdersCheck.IsChecked == true);
+        Grid.LoadUserSettings();   // after the dataset: the saved column widths apply to its columns
+        Closing += (_, _) => Grid.SaveUserSettings();
         ApplyPickerTheme();
+        UpdateStatus();
+    }
+
+    private void WireDataset(bool ordersMode)
+    {
+        _ordersMode = ordersMode;
+        Grid.Columns.Clear();
+        Grid.StatCells.Clear();
+        Grid.View.DetailDescriptions.Clear();   // first: the auto configurations follow their descriptions
+        Grid.DetailConfigurations.Clear();
+        Grid.GroupDescriptions.Clear();
+        GroupCheck.IsEnabled = !ordersMode;   // the demo groups the employees' department only
+        GroupCheck.IsChecked = false;
+
+        if (ordersMode)
+        {
+            // Orders and their lines: the detail's children come from the QueryDetails lazy
+            // hook — the "special order" fetches its lines only when expanded.
+            Grid.Columns.Add(new Column { FieldName = nameof(OrderRow.Id), Width = new GridLength(70) });
+            Grid.Columns.Add(new Column { FieldName = nameof(OrderRow.Customer), Width = new GridLength(220) });
+            Grid.ItemsSource = new DataGridCollectionView(Orders);
+
+            var lines = new QueryDetailsDetailDescription("Lines");
+            lines.QueryDetails += (_, e) =>
+            {
+                if (e.ParentItem is OrderRow order)
+                {
+                    order.LoadLines();
+                    e.Details = order.Lines;
+                }
+            };
+            Grid.View.DetailDescriptions.Add(lines);
+
+            var linesConfiguration = new DetailConfiguration("Lines") { Title = "Order lines", DetailHeight = 130 };
+            linesConfiguration.Columns.Add(new Column { FieldName = "Product", Width = new GridLength(200) });
+            linesConfiguration.Columns.Add(new Column { FieldName = "Quantity", Width = new GridLength(90) });
+            Grid.DetailConfigurations.Add(linesConfiguration);
+        }
+        else
+        {
+            BuildColumns();
+            Grid.ItemsSource = CreateView(GenerateEmployees(4_000));
+            ConfigureDepartmentLookup();
+            ConfigureCalculatedColumn();
+
+            // Master-detail: each employee exposes Certifications; expanding a row hosts a nested
+            // grid with its own columns.
+            Grid.View.DetailDescriptions.Add(new PropertyDetailDescription(nameof(SampleEmployee.Certifications)));
+            var certificationsConfiguration = new DetailConfiguration("Certifications") { Title = "Certifications", DetailHeight = 140 };
+            certificationsConfiguration.Columns.Add(new Column { FieldName = "Name", Width = new GridLength(160) });
+            certificationsConfiguration.Columns.Add(new Column { FieldName = "IssuedBy", Title = "Issued by", Width = new GridLength(140) });
+            certificationsConfiguration.Columns.Add(new Column { FieldName = "Year", Width = new GridLength(70) });
+            Grid.DetailConfigurations.Add(certificationsConfiguration);
+
+            // Greet the user with one detail already expanded, so master-detail is visible at once.
+            if (Grid.View.Count > 0 && Grid.View[0] is SampleEmployee first)
+            {
+                Grid.ExpandDetails(first);
+            }
+
+            // A stat row under the data: one function per column, computed over the filtered items;
+            // the "Statistics…" context-menu entry adds and removes cells.
+            Grid.StatCells.Add(new StatCellConfiguration(Grid.View.ItemProperties[nameof(SampleEmployee.Age)]!, Stats.Average(Grid.View.ItemProperties[nameof(SampleEmployee.Age)]!)) { Format = "N1", Label = "Avg age", LabelPlacement = StatLabelPlacement.LabelBesideValue });
+            Grid.StatCells.Add(new StatCellConfiguration(Grid.View.ItemProperties[nameof(SampleEmployee.Salary)]!, Stats.Sum(Grid.View.ItemProperties[nameof(SampleEmployee.Salary)]!)) { Format = "N0", Label = "Total salary", LabelPlacement = StatLabelPlacement.LabelBesideValue });
+
+            if (GroupCheck.IsChecked == true)
+            {
+                Grid.GroupDescriptions.Add(new GroupDescription(nameof(SampleEmployee.DepartmentId)) { InitiallyExpanded = true });
+            }
+        }
+
+        Grid.View.CollectionChanged += (_, _) => UpdateStatus();   // the new view: sort and filter changes re-render the rows
+
         UpdateStatus();
     }
 
@@ -163,6 +224,20 @@ public partial class MainWindow : Window
         property.SortComparer = new ForeignKeyDisplayComparer(property.ForeignKeyConfiguration);
     }
 
+    /// <summary>The orders showcase's masters: 40 customers, no lines yet — the details fetch lazily.</summary>
+    private static ObservableCollection<OrderRow> CreateOrders()
+    {
+        var random = new Random(20261231);   // deterministic: the demo shows the same orders every run
+        var customers = new[] { "Nordwind", "Südpol", "Zenit", "Orbital", "Kepler Works", "Mond & Co" };
+        var orders = new ObservableCollection<OrderRow>();
+        for (var i = 1; i <= 40; i++)
+        {
+            orders.Add(new OrderRow { Id = i, Customer = $"{customers[random.Next(customers.Length)]} GmbH" });
+        }
+
+        return orders;
+    }
+
     private static ObservableCollection<SampleEmployee> GenerateEmployees(int count)
     {
         var random = new Random(20261229);   // deterministic: the demo shows the same data every run
@@ -186,7 +261,7 @@ public partial class MainWindow : Window
                 Email = $"{first}.{last}@keplergrid.dev".ToLowerInvariant(),
             });
             var employee = employees[^1];
-            var certificationCount = random.Next(4);
+            var certificationCount = 1 + random.Next(3);   // at least one: an empty detail grid teaches nothing
             for (var c = 0; c < certificationCount; c++)
             {
                 employee.Certifications.Add(new Certification
@@ -252,6 +327,11 @@ public partial class MainWindow : Window
 
     private void OnGroupChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
+        if (_ordersMode)
+        {
+            return;   // the orders dataset has no department to group by
+        }
+
         Grid.GroupDescriptions.Clear();
         if (GroupCheck.IsChecked == true)
         {
@@ -260,6 +340,10 @@ public partial class MainWindow : Window
 
         UpdateStatus();
     }
+
+    /// <summary>Switches the grid between the employees showcase and the orders master-detail showcase.</summary>
+    private void OnOrdersChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        WireDataset(OrdersCheck.IsChecked == true);
 
     // ---- Themes -------------------------------------------------------------------------------
     //
@@ -434,6 +518,54 @@ public class SampleEmployee : INotifyPropertyChanged
 
 /// <summary>A lookup-table row of the demo's foreign-key showcase.</summary>
 public record Department(int Id, string Title);
+
+/// <summary>
+/// The orders showcase's master row: its detail children come from a lazy
+/// <see cref="QueryDetailsDetailDescription"/> — the lines are fetched only when the order's
+/// detail expands (see <see cref="LoadLines"/>), never up front for all 40 orders.
+/// </summary>
+public class OrderRow
+{
+    private bool _linesLoaded;
+
+    public int Id { get; set; }
+
+    public string Customer { get; set; } = "";
+
+    /// <summary>The order's lines; empty until <see cref="LoadLines"/> ran on the first expand.</summary>
+    public List<OrderLine> Lines { get; } = new();
+
+    /// <summary>Stands in for a database fetch: fills the lines on first expand, deterministic per order.</summary>
+    public void LoadLines()
+    {
+        if (_linesLoaded)
+        {
+            return;
+        }
+
+        _linesLoaded = true;
+        var random = new Random(Id * 7919);
+        var count = 1 + random.Next(5);
+        for (var i = 0; i < count; i++)
+        {
+            Lines.Add(new OrderLine
+            {
+                Product = DemoProducts[random.Next(DemoProducts.Length)],
+                Quantity = 1 + random.Next(9),
+            });
+        }
+    }
+
+    private static readonly string[] DemoProducts =
+        ["Telescope", "Star chart", "Gyro", "Nose cone", "Fuel cell", "Nav computer"];
+}
+
+/// <summary>A detail row of the orders showcase.</summary>
+public class OrderLine
+{
+    public string Product { get; set; } = "";
+    public int Quantity { get; set; }
+}
 
 public enum EmployeeTitle { Staff, Senior, Lead, Manager }
 

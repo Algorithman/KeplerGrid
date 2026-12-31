@@ -384,8 +384,29 @@ public partial class KeplerGrid
     private void OnDetailToggleRequested(object item) => ToggleDetails(item);
 
     /// <summary>The band realize asked for the item's cached nested grid.</summary>
-    private KeplerGrid? DetailChildResolver(object item, string relationName) =>
-        _detailConfigurations[relationName] is { } configuration
-        && _detailGridCache.TryGetValue(configuration, out var byItem)
-        && byItem.TryGetValue(item, out var grid) ? grid : null;
+    private KeplerGrid? DetailChildResolver(object item, string relationName)
+    {
+        if (_detailConfigurations[relationName] is not { } configuration)
+        {
+            return null;
+        }
+
+        if (_detailGridCache.TryGetValue(configuration, out var byItem)
+            && byItem.TryGetValue(item, out var grid))
+        {
+            return grid;
+        }
+
+        // A view refresh (sort, filter, Reset) disposed the cached grids but kept the
+        // expansion state: recreate on demand so the band re-hosts a live nested grid
+        // instead of an empty shell.
+        if (!_expandedDetails.Contains(item))
+        {
+            return null;
+        }
+
+        EnsureDetailGrids(item);
+        return _detailGridCache.TryGetValue(configuration, out byItem)
+            && byItem.TryGetValue(item, out grid) ? grid : null;
+    }
 }

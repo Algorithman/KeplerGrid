@@ -84,11 +84,14 @@ public class RowContainer : Panel
     private readonly Button _detailToggle = new()
     {
         Content = "▶",
-        MinWidth = 18,
-        MinHeight = 18,
+        Width = 18,
+        Height = 18,
         Padding = new Thickness(1),
+        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
         HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center,
         VerticalContentAlignment = Avalonia.Layout.VerticalAlignment.Center,
+        Margin = new Thickness(2, 0, 0, 0),
         Background = Brushes.Transparent,
         BorderThickness = new Thickness(0),
         FontSize = 8,
@@ -337,6 +340,9 @@ public class RowContainer : Panel
         };
     }
 
+    /// <summary>The width the floating detail toggle occupies at the row's leading edge.</summary>
+    internal const double DetailToggleIndent = 20;
+
     /// <summary>Raised when the row's detail toggle was clicked, with the row's item. Rewired per bind (the group-toggle pattern).</summary>
     internal Action<object>? DetailToggleRequested { get; set; }
 
@@ -345,6 +351,30 @@ public class RowContainer : Panel
     {
         _detailToggle.IsVisible = visible;
         _detailToggle.Content = expanded ? "▼" : "▶";
+
+        // The floating toggle covers the row's leading 20px: indent the leftmost cell's
+        // content so the first column stays readable. Toggles are uniform across master
+        // rows, so the indent keeps the first column aligned row to row.
+        CellContainer? leftmost = null;
+        foreach (var cell in _cells.Values)
+        {
+            if (leftmost is null || cell.RegionX < leftmost.RegionX)
+            {
+                leftmost = cell;
+            }
+        }
+
+        if (leftmost is { } indentCell)
+        {
+            if (visible)
+            {
+                indentCell.Padding = new Thickness(DetailToggleIndent, 0, 0, 0);
+            }
+            else
+            {
+                indentCell.ClearValue(CellContainer.PaddingProperty);   // release: a themed padding would be overridden otherwise
+            }
+        }
     }
 
     /// <summary>Base or alternate backdrop, then the selection overlay.</summary>
@@ -552,6 +582,7 @@ public class RowContainer : Panel
         _selectorPane.Measure(new Size(selectorWidth, availableSize.Height));
         _fixedCells.Measure(availableSize);
         _scrollCells.Measure(availableSize);
+        _detailToggle.Measure(availableSize);   // floats over the first cell: measured so it renders, but not sized into the row
         return new Size(
             selectorWidth + _fixedWidth + _scrollCells.DesiredSize.Width,
             Math.Max(_fixedCells.DesiredSize.Height, _scrollCells.DesiredSize.Height));
@@ -566,6 +597,9 @@ public class RowContainer : Panel
         _fixedCells.Arrange(new Rect(selectorWidth, 0, _fixedWidth, finalSize.Height));
         _scrollCells.Arrange(new Rect(selectorWidth + _fixedWidth, 0, scrollWidth, finalSize.Height));
         _lines.Arrange(new Rect(finalSize));
+        // The slot is the whole row; the button's Width/Height and Left/Center alignment
+        // place the 18×18 toggle over the first cell's leading edge.
+        _detailToggle.Arrange(new Rect(finalSize));
 
         return finalSize;
     }

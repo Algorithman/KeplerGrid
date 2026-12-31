@@ -147,4 +147,24 @@ public class ColumnBehaviorTests
         Assert.Same(template, cell.ContentTemplate);
         Assert.Equal("T:Person 1", cell.GetVisualDescendants().OfType<TextBlock>().Single().Text);
     }
+
+    // ---- Column set edits -------------------------------------------------------------------
+
+    [AvaloniaFact]
+    public void Clearing_Columns_on_a_live_grid_does_not_throw_nor_autoregenerate()
+    {
+        var grid = GridWithColumns(new Column { FieldName = "Name" }, new Column { FieldName = "Age" });
+        grid.ItemsSource = People();
+        Host(grid);
+
+        // Clearing used to re-enter the collection from within its own CollectionChanged
+        // event (the refresh re-filled the now-empty grid from the item properties) — an
+        // InvalidOperationException; and even without the throw, the auto-generation would
+        // have resurrected every property as a column, undoing the clear.
+        grid.Columns.Clear();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Empty(grid.Columns);
+        Assert.All(grid.Rows!.RealizedRows, row => Assert.Empty(row.Cells));
+    }
 }

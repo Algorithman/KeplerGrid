@@ -123,12 +123,7 @@ public sealed class ViewRowProvider : IRowProvider
         if (container.Item is { } item)
         {
             var expanded = DetailIsExpanded?.Invoke(item) == true;
-            var hasConfigs = DetailHasVisibleConfigs?.Invoke(item);
-            if (index == 0)
-            {
-                BindDump = $"index=0 hasConfigs={hasConfigs} delegateNull={DetailHasVisibleConfigs is null}";
-            }
-            container.SetDetailToggle(hasConfigs == true, expanded);
+            container.SetDetailToggle(DetailHasVisibleConfigs?.Invoke(item) == true, expanded);
             container.DetailToggleRequested = DetailToggleRequested;
         }
         else
@@ -152,8 +147,6 @@ public sealed class ViewRowProvider : IRowProvider
 
     /// <summary>Resolves the item's cached nested grid for a relation; the band re-hosts it.</summary>
     public Func<object, string, KeplerGrid?>? DetailChildResolver { get; set; }
-
-    internal static string? BindDump;
 
     public bool HasDetailBands => _flatRows?.Any(r => r.Kind == RowKind.DetailBand) == true;
 

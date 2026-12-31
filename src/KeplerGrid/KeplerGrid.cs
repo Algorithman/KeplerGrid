@@ -329,8 +329,20 @@ public partial class KeplerGrid : TemplatedControl
                 return;   // the sync's own writes do not re-enter it
             }
 
-            SynchronizeDetailConfigurations();
-            RebuildVisibleRows();
+            // Both follow-ups can write to this collection (the sync re-creates auto
+            // configurations, the walk's resolve creates them lazily); writing from within
+            // one of the collection's own events would trip ObservableCollection's
+            // re-entrancy check. Land them on the next dispatcher pass instead.
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                if (_syncingDetailConfigurations || _view.DetailDescriptions.Count == 0)
+                {
+                    return;   // a rebind in between has already synchronized
+                }
+
+                SynchronizeDetailConfigurations();
+                RebuildVisibleRows();
+            });
         };
         SetCurrentValue(StatCellsProperty, _statCells);
         SetCurrentValue(StatValueTextProperty, (System.Func<Data.StatCellConfiguration, string>)(configuration => StatTextOf(configuration)));
@@ -1172,7 +1184,7 @@ public partial class KeplerGrid : TemplatedControl
         }
         else if (change.Property == AutoGenerateColumnsProperty)
         {
-            RefreshColumns();
+            RefreshColumns(allowAutoGenerate: true);
         }
         else if (change.Property == ShowInsertionRowProperty)
         {
@@ -2206,7 +2218,7 @@ public partial class KeplerGrid : TemplatedControl
             _groupByArea.View = _view;
         }
 
-        RefreshColumns();
+        RefreshColumns(allowAutoGenerate: true);
         RebuildVisibleRows();
     }
 
@@ -2396,7 +2408,7 @@ public partial class KeplerGrid : TemplatedControl
     /// <summary>Column set changes: re-resolve the bindings, drop a removed current column, and cancel an edit whose column is gone.</summary>
     private void OnColumnsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        RefreshColumns();
+        RefreshColumns(allowAutoGenerate: false);
 
         if (_editState?.EditingCell is { } active && !Columns.Contains(active.Column))
         {
@@ -2418,7 +2430,7 @@ public partial class KeplerGrid : TemplatedControl
         }
     }
 
-    private void OnItemPropertiesChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshColumns();
+    private void OnItemPropertiesChanged(object? sender, NotifyCollectionChangedEventArgs e) => RefreshColumns(allowAutoGenerate: true);
 
     /// <summary>
     /// The grid owns the group descriptions: they survive an ItemsSource change, where the old
@@ -2642,15 +2654,21 @@ public partial class KeplerGrid : TemplatedControl
             .Where(index => index >= 0));
     }
 
-    /// <summary>Auto-generates columns (when allowed) and resolves every column's <see cref="Column.ItemProperty"/>.</summary>
-    private void RefreshColumns()
+    /// <summary>
+    /// Resolves every column's <see cref="Column.ItemProperty"/>; <paramref name="allowAutoGenerate"/>
+    /// lets the view-driven paths fill an empty grid from the item properties. A Columns-collection
+    /// change must not auto-generate: the user editing the column set (say, clearing it) would be
+    /// undone at once — and writing into the collection from within its own change event trips
+    /// ObservableCollection's re-entrancy check.
+    /// </summary>
+    private void RefreshColumns(bool allowAutoGenerate)
     {
         if (_refreshingColumns) return;
         _refreshingColumns = true;
 
         try
         {
-            if (AutoGenerateColumns && Columns.Count == 0)
+            if (allowAutoGenerate && AutoGenerateColumns && Columns.Count == 0)
             {
                 foreach (var property in _view.ItemProperties)
                 {

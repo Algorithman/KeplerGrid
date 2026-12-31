@@ -329,6 +329,55 @@ public class DetailTests
 
         Assert.Equal(heightBefore + 140, heightAfter);
     }
+
+    [AvaloniaFact]
+    public void A_view_refresh_recreates_the_disposed_nested_grids()
+    {
+        var grid = Grid();
+        var window = Host(grid);
+        var order = grid.View.OfType<Order>().First();
+
+        grid.ExpandDetails(order);
+        Dispatcher.UIThread.RunJobs();
+        Assert.NotNull(Band(grid, order).ChildGrid);
+
+        // A filter refresh (Reset) disposes the cached grids; the expanded band must
+        // re-host a live nested grid, not an empty shell.
+        grid.View.SetFilterCriterion("Customer", Filter.Contains("Ada"));
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(grid.IsDetailExpanded(order));   // the expansion state survives the refresh
+        var band = Band(grid, order);
+        Assert.NotNull(band.ChildGrid);
+        Assert.NotEmpty(band.ChildGrid!.View);
+        Assert.Equal(
+            "Analytical engine",
+            band.ChildGrid.Rows!.RealizedRows.Single().Cells.Single(c => c.Column!.FieldName == "Product").Content);
+    }
+
+    [AvaloniaFact]
+    public void Clearing_DetailConfigurations_while_descriptions_exist_does_not_throw()
+    {
+        var grid = Grid();
+        var window = Host(grid);
+        var order = grid.View.OfType<Order>().First();
+        grid.DetailConfigurations.Add(new DetailConfiguration("Lines") { DetailHeight = 120 });
+
+        grid.ExpandDetails(order);
+        Dispatcher.UIThread.RunJobs();
+
+        // The clear used to re-enter the collection from within its own CollectionChanged
+        // event (the follow-up sync re-creates the auto configuration) — an
+        // InvalidOperationException.
+        grid.DetailConfigurations.Clear();
+        Dispatcher.UIThread.RunJobs();
+
+        var configuration = Assert.Single(grid.DetailConfigurations);
+        Assert.True(configuration.IsAutoCreated);   // the sync recreated it after the clear
+        var band = Band(grid, order);
+        Assert.NotNull(band.ChildGrid);   // the band re-hosts a nested grid under the new configuration
+        Assert.NotEmpty(band.ChildGrid!.View);
+    }
 }
 
 public class TaggedRow
@@ -399,11 +448,7 @@ public class DetailToggleTests
 
         grid.ExpandDetails(order);   // the programmatic path still works
         Dispatcher.UIThread.RunJobs();
-        var dump = $"expanded={grid.IsDetailExpanded(order)} desc={grid.View.DetailDescriptions.Count} configs={grid.DetailConfigurations.Count} bands={grid.Rows!.RealizedDetailRows.Count}";
-        if (!grid.IsDetailExpanded(order))
-        {
-            Assert.Fail(dump + $" | providerHasBands={(grid.Rows!.RowProvider as ViewRowProvider)?.HasDetailBands}");
-        }
+        Assert.True(grid.IsDetailExpanded(order));
         Assert.Single(grid.Rows!.RealizedDetailRows);
     }
 
@@ -427,5 +472,37 @@ public class DetailToggleTests
         var toggle = row.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("kg-detail-toggle"));
         Assert.True(toggle.IsVisible);
         Assert.Equal("▼", toggle.Content);   // still expanded: the state followed the item
+    }
+
+    [AvaloniaFact]
+    public void A_real_click_on_another_rows_toggle_expands_it()
+    {
+        var grid = DetailTests.Grid();
+        var window = new Window { Width = 460, Height = 400, Content = grid };   // tall enough: the second row sits below the first band
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        grid.ExpandDetails(grid.View.OfType<DetailTests.Order>().First());   // id 1 pre-expanded, like the demo
+        Dispatcher.UIThread.RunJobs();
+        var second = grid.View.OfType<DetailTests.Order>().Skip(1).First();
+
+        // The toggle must actually be arranged: it used to stay 0×0 (flagged visible and
+        // clickable in tests that raised ClickEvent, but never measured/arranged by the
+        // row's layout overrides — invisible and unclickable in the real UI).
+        var row = grid.Rows!.RealizedRows.Single(r => ReferenceEquals(r.Item, second));
+        var toggle = row.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("kg-detail-toggle"));
+        Assert.True(toggle.Bounds.Width > 0 && toggle.Bounds.Height > 0);
+
+        // The first column's content is indented past the toggle, not covered by it.
+        var idCell = row.Cells.Single(c => c.Column!.FieldName == "Id");
+        Assert.Equal(RowContainer.DetailToggleIndent, idCell.Padding.Left);
+
+        // A genuine hit-tested click at the toggle's center opens that row's detail.
+        var center = toggle.TranslatePoint(new Point(toggle.Bounds.Width / 2, toggle.Bounds.Height / 2), window)!.Value;
+        window.MouseDown(center, MouseButton.Left, RawInputModifiers.None);
+        window.MouseUp(center, MouseButton.Left, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.True(grid.IsDetailExpanded(second));
+        Assert.Equal(2, grid.Rows!.RealizedDetailRows.Count);
     }
 }

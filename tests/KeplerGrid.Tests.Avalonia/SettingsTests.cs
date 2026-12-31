@@ -226,6 +226,32 @@ public class SettingsTests
         Assert.Equal(new GridLength(120, GridUnitType.Pixel), grid.Columns["Name"]!.Width);   // the known column applied
     }
 
+    [AvaloniaFact]
+    public void Duplicate_stat_cell_settings_collapse_to_one_on_load()
+    {
+        var repository = new MemoryRepository();
+        repository.Storage["grid"] = """
+            <?xml version="1.0" encoding="utf-16"?>
+            <GridSettings xmlns:x="http://www.w3.org/2001/XMLSchema" xmlns:xsd="http://www.w3.org/2001/XMLSchema-instance">
+              <StatCells>
+                <StatCellSetting PropertyName="Age" Function="Average" Format="N1" Label="Avg age" LabelPlacement="LabelBesideValue" />
+                <StatCellSetting PropertyName="Age" Function="Average" Format="N1" Label="Avg age" LabelPlacement="LabelBesideValue" />
+                <StatCellSetting PropertyName="Age" Function="Sum" Format="N0" Label="Total age" LabelPlacement="LabelBesideValue" />
+              </StatCells>
+            </GridSettings>
+            """;
+
+        var grid = Grid();
+        grid.SettingsRepository = repository;
+        grid.SettingsKey = "grid";
+        Host(grid);
+
+        Assert.True(grid.LoadUserSettings());
+        Assert.Equal(2, grid.StatCells.Count);   // the duplicated Average dropped, Sum kept
+        Assert.Equal("Average", grid.StatCells[0].Function.Name);
+        Assert.Equal("Sum", grid.StatCells[1].Function.Name);
+    }
+
     // ---- Filters -------------------------------------------------------------------------------
 
     [AvaloniaFact]

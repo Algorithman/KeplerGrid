@@ -363,6 +363,13 @@ public partial class KeplerGrid
                     continue;
                 }
 
+                // A settings file may carry duplicates for one property and function (an
+                // earlier writer appended instead of replacing): keep the first.
+                if (_statCells.Any(c => ReferenceEquals(c.Property, property) && c.Function.Name == stat.Function))
+                {
+                    continue;
+                }
+
                 _statCells.Add(new StatCellConfiguration(property, factory(property))
                 {
                     Format = stat.Format,
@@ -375,7 +382,7 @@ public partial class KeplerGrid
             }
         }
 
-        RefreshColumns();
+        RefreshColumns(allowAutoGenerate: true);
         _view.Refresh();
         RecomputeStats();
         UpdateStatRowVisibility();

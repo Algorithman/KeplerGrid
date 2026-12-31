@@ -351,10 +351,17 @@ public class RowContainer : Panel
     {
         _detailToggle.IsVisible = visible;
         _detailToggle.Content = expanded ? "▼" : "▶";
+        UpdateCellIndents();
+    }
 
-        // The floating toggle covers the row's leading 20px: indent the leftmost cell's
-        // content so the first column stays readable. Toggles are uniform across master
-        // rows, so the indent keeps the first column aligned row to row.
+    /// <summary>
+    /// Indents the leftmost realized cell's content past the floating toggle (and releases the
+    /// indent everywhere else). Runs at bind time and again whenever the column layout
+    /// re-places the cells — the leftmost column changes when the user reorders or hides one.
+    /// </summary>
+    private void UpdateCellIndents()
+    {
+        var indent = _detailToggle.IsVisible ? DetailToggleIndent : 0d;
         CellContainer? leftmost = null;
         foreach (var cell in _cells.Values)
         {
@@ -364,15 +371,15 @@ public class RowContainer : Panel
             }
         }
 
-        if (leftmost is { } indentCell)
+        foreach (var cell in _cells.Values)
         {
-            if (visible)
+            if (indent > 0 && ReferenceEquals(cell, leftmost))
             {
-                indentCell.Padding = new Thickness(DetailToggleIndent, 0, 0, 0);
+                cell.Padding = new Thickness(indent, 0, 0, 0);
             }
             else
             {
-                indentCell.ClearValue(CellContainer.PaddingProperty);   // release: a themed padding would be overridden otherwise
+                cell.ClearValue(CellContainer.PaddingProperty);   // release: a themed padding would be overridden otherwise
             }
         }
     }
@@ -525,6 +532,7 @@ public class RowContainer : Panel
         _fixedCells.InvalidateMeasure();
         _scrollCells.InvalidateMeasure();
         _lines.InvalidateVisual();   // the cell lines follow the cells
+        UpdateCellIndents();   // the column layout re-placed the cells: the leftmost one may have changed
 
         return added > 0 || released.Count > 0;
     }

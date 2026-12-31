@@ -131,8 +131,9 @@ public partial class MainWindow : Window
             certificationsConfiguration.Columns.Add(new Column { FieldName = "Year", Width = new GridLength(70) });
             Grid.DetailConfigurations.Add(certificationsConfiguration);
 
-            // Greet the user with one detail already expanded, so master-detail is visible at once.
-            if (Grid.View.Count > 0 && Grid.View[0] is SampleEmployee first)
+            // Greet the user with one detail already expanded, so master-detail is visible at
+            // once — unless the detail visualization is switched off.
+            if (DetailCheck.IsChecked == true && Grid.View.Count > 0 && Grid.View[0] is SampleEmployee first)
             {
                 Grid.ExpandDetails(first);
             }
@@ -344,6 +345,21 @@ public partial class MainWindow : Window
     /// <summary>Switches the grid between the employees showcase and the orders master-detail showcase.</summary>
     private void OnOrdersChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
         WireDataset(OrdersCheck.IsChecked == true);
+
+    /// <summary>
+    /// Turns the whole master-detail visualization off: everything expanded collapses and the
+    /// rows lose their toggles. On again re-enables the toggles (nothing pre-opens — the
+    /// user expands from scratch).
+    /// </summary>
+    private void OnDetailChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (DetailCheck.IsChecked != true)
+        {
+            Grid.CollapseAllDetails();
+        }
+
+        Grid.AllowDetailToggle = DetailCheck.IsChecked == true;
+    }
 
     // ---- Themes -------------------------------------------------------------------------------
     //

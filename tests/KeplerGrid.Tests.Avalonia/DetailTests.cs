@@ -496,6 +496,14 @@ public class DetailToggleTests
         var idCell = row.Cells.Single(c => c.Column!.FieldName == "Id");
         Assert.Equal(RowContainer.DetailToggleIndent, idCell.Padding.Left);
 
+        // Reordering another column to the front moves the indent with the new leftmost cell.
+        grid.Columns.Move(grid.Columns.IndexOf(grid.Columns["Customer"]!), 0);
+        Dispatcher.UIThread.RunJobs();
+        row = grid.Rows!.RealizedRows.Single(r => ReferenceEquals(r.Item, second));
+        var customerCell = row.Cells.Single(c => c.Column!.FieldName == "Customer");
+        Assert.Equal(RowContainer.DetailToggleIndent, customerCell.Padding.Left);
+        Assert.Equal(0d, idCell.Padding.Left);   // the previous leftmost released its indent
+
         // A genuine hit-tested click at the toggle's center opens that row's detail.
         var center = toggle.TranslatePoint(new Point(toggle.Bounds.Width / 2, toggle.Bounds.Height / 2), window)!.Value;
         window.MouseDown(center, MouseButton.Left, RawInputModifiers.None);
@@ -504,5 +512,24 @@ public class DetailToggleTests
 
         Assert.True(grid.IsDetailExpanded(second));
         Assert.Equal(2, grid.Rows!.RealizedDetailRows.Count);
+    }
+
+    [AvaloniaFact]
+    public void CollapseAllDetails_collapses_every_expanded_detail()
+    {
+        var (grid, _) = Host();
+        var orders = grid.View.OfType<DetailTests.Order>().ToList();
+        grid.ExpandDetails(orders[0]);
+        grid.ExpandDetails(orders[1]);
+        grid.ExpandDetails(orders[2]);
+        Dispatcher.UIThread.RunJobs();
+        Assert.Equal(3, grid.CachedDetailGridCount);
+
+        grid.CollapseAllDetails();
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.All(orders, o => Assert.False(grid.IsDetailExpanded(o)));
+        Assert.Equal(0, grid.CachedDetailGridCount);
+        Assert.Empty(grid.Rows!.RealizedDetailRows);
     }
 }

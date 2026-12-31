@@ -144,6 +144,15 @@ public partial class KeplerGrid
         }
     }
 
+    /// <summary>Collapses every expanded detail (each raises its cancelable collapse; the nested grids are disposed).</summary>
+    public void CollapseAllDetails()
+    {
+        foreach (var item in _expandedDetails.ToList())   // a copy: CollapseDetails mutates the set
+        {
+            CollapseDetails(item);
+        }
+    }
+
     // ---- Configuration sync ---------------------------------------------------------------------
 
     /// <summary>Aligns the grid's configurations with the view's detail descriptions: auto-create, inherit defaults, drop orphans.</summary>

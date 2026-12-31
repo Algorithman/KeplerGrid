@@ -22,7 +22,7 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 **Filtering**
 - Filter row with debounced per-column editors and a mini expression syntax (`>`, `<>`, `Contains`, `AND`, `OR`, …)
 - Auto-filter dropdown with distinct-values checklist per column
-- Advanced AND/OR expression editor
+- Advanced AND/OR expression editor (header right-click): nested criteria per column, operand editors reusing the column's cell editors, unrepresentable criteria pass through untouched
 
 **Editing & validation**
 - Configurable edit triggers (F2, click, type-to-edit, per-editor key gestures)

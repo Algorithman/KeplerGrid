@@ -78,7 +78,7 @@ public class ColumnChooserWindowTests
         Assert.NotNull(grid.HeaderContextMenu);
         Assert.True(grid.HeaderContextMenu!.IsOpen);
         var entries = grid.HeaderContextMenu.Items.OfType<MenuItem>().ToList();
-        Assert.Equal(new[] { "F0", "F1", "F2", "F3", "Column chooser…" }, entries.Select(i => i.Header));
+        Assert.Equal(new[] { "F0", "F1", "F2", "F3", "Column chooser…", "Advanced filter…" }, entries.Select(i => i.Header));
         Assert.All(entries.Take(4), i => Assert.Equal(MenuItemToggleType.CheckBox, i.ToggleType));
         Assert.All(entries.Take(4), i => Assert.True(i.IsChecked));
         Assert.Null(grid.ColumnChooserWindow);   // the window waits for the chooser entry
@@ -107,7 +107,7 @@ public class ColumnChooserWindowTests
         RightClickHeader(grid, window, "F0");
 
         var entries = grid.HeaderContextMenu!.Items.OfType<MenuItem>().ToList();
-        Assert.Equal(new[] { "F0", "F1", "F3", "Column chooser…" }, entries.Select(i => i.Header));
+        Assert.Equal(new[] { "F0", "F1", "F3", "Column chooser…", "Advanced filter…" }, entries.Select(i => i.Header));
     }
 
     [AvaloniaFact]

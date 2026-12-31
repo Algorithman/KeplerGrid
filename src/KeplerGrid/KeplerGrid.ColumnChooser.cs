@@ -107,7 +107,7 @@ public partial class KeplerGrid
             return;
         }
 
-        OpenHeaderContextMenu(anchor);
+        OpenHeaderContextMenu(anchor, column);
     }
 
     /// <summary>
@@ -116,7 +116,7 @@ public partial class KeplerGrid
     /// away and keeps the menu open, so several columns flip in one pass — and the column
     /// chooser below for the staged show/hide/move pass.
     /// </summary>
-    private void OpenHeaderContextMenu(Control anchor)
+    private void OpenHeaderContextMenu(Control anchor, Column? headerColumn)
     {
         var menu = new ContextMenu();
 
@@ -151,6 +151,14 @@ public partial class KeplerGrid
             Header = "Column chooser…",
             Command = new ContextMenuCommand(ShowColumnChooser),
         });
+        if (headerColumn is not null && OffersAdvancedFilter(headerColumn))
+        {
+            menu.Items.Add(new MenuItem
+            {
+                Header = "Advanced filter…",
+                Command = new ContextMenuCommand(() => ShowAdvancedFilter(headerColumn)),
+            });
+        }
 
         HeaderContextMenu = menu;
         menu.Closed += (_, _) => HeaderContextMenu = null;

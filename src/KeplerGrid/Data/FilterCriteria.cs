@@ -15,6 +15,12 @@ public enum FilterOperator
     LessThanOrEqual,
     GreaterThan,
     GreaterThanOrEqual,
+
+    /// <summary>The value is null.</summary>
+    IsNull,
+
+    /// <summary>The value is null or the empty string.</summary>
+    IsEmpty,
 }
 
 /// <summary>
@@ -410,6 +416,8 @@ public static class Filter
         FilterOperator.LessThanOrEqual => LessThanOrEqual(value),
         FilterOperator.GreaterThan => GreaterThan(value),
         FilterOperator.GreaterThanOrEqual => GreaterThanOrEqual(value),
+        FilterOperator.IsNull => IsNull,
+        FilterOperator.IsEmpty => IsEmpty,
         _ => throw new ArgumentOutOfRangeException(nameof(op))
     };
 }

@@ -159,6 +159,11 @@ public partial class KeplerGrid
                 Command = new ContextMenuCommand(() => ShowAdvancedFilter(headerColumn)),
             });
         }
+        menu.Items.Add(new MenuItem
+        {
+            Header = "Statistics…",
+            Command = new ContextMenuCommand(OnStatsEditorRequested),
+        });
 
         HeaderContextMenu = menu;
         menu.Closed += (_, _) => HeaderContextMenu = null;

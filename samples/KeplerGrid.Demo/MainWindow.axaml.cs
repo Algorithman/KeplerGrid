@@ -37,6 +37,11 @@ public partial class MainWindow : Window
         ConfigureDepartmentLookup();
         ConfigureCalculatedColumn();
 
+        // A stat row under the data: one function per column, computed over the filtered items;
+        // the "Statistics…" context-menu entry adds and removes cells.
+        Grid.StatCells.Add(new StatCellConfiguration(Grid.View.ItemProperties[nameof(SampleEmployee.Age)]!, Stats.Average(Grid.View.ItemProperties[nameof(SampleEmployee.Age)]!)) { Format = "N1", Label = "Avg age", LabelPlacement = StatLabelPlacement.LabelBesideValue });
+        Grid.StatCells.Add(new StatCellConfiguration(Grid.View.ItemProperties[nameof(SampleEmployee.Salary)]!, Stats.Sum(Grid.View.ItemProperties[nameof(SampleEmployee.Salary)]!)) { Format = "N0", Label = "Total salary", LabelPlacement = StatLabelPlacement.LabelBesideValue });
+
         // Excel prefers the HTML clipboard flavor over plain text when both are present, and
         // its HTML paste turns wrap-text on in every cell. Dropping the format makes Ctrl+C
         // behave like an Excel-to-Excel copy: plain tab-separated text, no wrap, autofit

@@ -163,22 +163,36 @@ public partial class KeplerGrid : TemplatedControl
             rowsScroll.Bind(ScrollViewer.HorizontalScrollBarVisibilityProperty, parent.GetObservable(HorizontalScrollBarVisibilityProperty));
             rowsScroll.Bind(ScrollViewer.VerticalScrollBarVisibilityProperty, parent.GetObservable(VerticalScrollBarVisibilityProperty));
 
+            // The stat row sits under the rows: one cell per configured column, scrolling in
+            // lockstep with the cells. Hidden until statistics are configured.
+            var statRow = new StatRowPresenter { IsVisible = false, Columns = parent.Columns };
+            statRow.Bind(ColumnLayoutPanel.FixedColumnCountProperty, parent.GetObservable(FixedColumnCountProperty));
+            statRow.Bind(StatRowPresenter.CellsProperty, parent.GetObservable(StatCellsProperty));
+            statRow.Bind(StatRowPresenter.AutoCreateCellsProperty, parent.GetObservable(AutoCreateStatCellsProperty));
+            statRow.Bind(StatRowPresenter.ValueTextProperty, parent.GetObservable(StatValueTextProperty));
+            statRow.Bind(StatRowPresenter.AutoValueTextProperty, parent.GetObservable(StatAutoValueTextProperty));
+            var statHost = new Border { ClipToBounds = true, Child = statRow };
+            nameScope.Register("PART_StatRow", statRow);
+
             var layout = new Grid();
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             layout.RowDefinitions.Add(new RowDefinition(GridLength.Star));
+            layout.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             Grid.SetRow(groupByHost, 0);
             Grid.SetRow(filterHost, 1);
             Grid.SetRow(manager, 2);
             Grid.SetRow(headersHost, 3);
             Grid.SetRow(rowsScroll, 4);
+            Grid.SetRow(statHost, 5);
             layout.Children.Add(groupByHost);
             layout.Children.Add(filterHost);
             layout.Children.Add(manager);
             layout.Children.Add(headersHost);
             layout.Children.Add(rowsScroll);
+            layout.Children.Add(statHost);
 
             // The drag layer floats over every surface: the column drag ghost lives here, above
             // headers, rows and the group-by area, without being clipped by any host.
@@ -259,9 +273,32 @@ public partial class KeplerGrid : TemplatedControl
     private GroupByPanel? _groupByArea;
     private ColumnManagerPanel? _columnManager;
     private Panel? _dragLayer;
+    private StatRowPresenter? _statRow;
 
     /// <summary>The top overlay the header drag ghost floats in; for tests and hosting surfaces.</summary>
     internal Panel? DragLayer => _dragLayer;
+
+    /// <summary>The formatted stat values the stat row reads; refreshed by <see cref="RecomputeStats"/>.</summary>
+    public static readonly StyledProperty<System.Func<Data.StatCellConfiguration, string>?> StatValueTextProperty =
+        AvaloniaProperty.Register<KeplerGrid, System.Func<Data.StatCellConfiguration, string>?>(nameof(StatValueText));
+
+    /// <summary>The value-text provider for the stat row (set once at construction).</summary>
+    public System.Func<Data.StatCellConfiguration, string>? StatValueText
+    {
+        get => GetValue(StatValueTextProperty);
+        set => SetValue(StatValueTextProperty, value);
+    }
+
+    /// <summary>The auto-count provider for the stat row (set once at construction).</summary>
+    public static readonly StyledProperty<System.Func<Column, string>?> StatAutoValueTextProperty =
+        AvaloniaProperty.Register<KeplerGrid, System.Func<Column, string>?>(nameof(StatAutoValueText));
+
+    /// <summary>The auto-count provider for the stat row (set once at construction).</summary>
+    public System.Func<Column, string>? StatAutoValueText
+    {
+        get => GetValue(StatAutoValueTextProperty);
+        set => SetValue(StatAutoValueTextProperty, value);
+    }
     private TranslateTransform? _rowsTransform;
 
     public KeplerGrid()
@@ -280,6 +317,10 @@ public partial class KeplerGrid : TemplatedControl
         AddHandler(PointerPressedEvent,
             (EventHandler<PointerPressedEventArgs>)((_, e) => OnRowsPointerPressedForDragOut(e)),
             RoutingStrategies.Bubble, handledEventsToo: true);
+        _statCells.CollectionChanged += (_, _) => { RecomputeStats(); UpdateStatRowVisibility(); };
+        SetCurrentValue(StatCellsProperty, _statCells);
+        SetCurrentValue(StatValueTextProperty, (System.Func<Data.StatCellConfiguration, string>)(configuration => StatTextOf(configuration)));
+        SetCurrentValue(StatAutoValueTextProperty, (System.Func<Column, string>)(column => AutoCountText(column)));
         HookEditNotifications(_view);
         GotFocus += (_, _) => UpdateSelectionSuppression();
         LostFocus += (_, _) => UpdateSelectionSuppression();
@@ -1132,6 +1173,11 @@ public partial class KeplerGrid : TemplatedControl
         {
             RestartDebounce();   // search-as-you-type, debounced
         }
+        else if (change.Property == AutoCreateStatCellsProperty)
+        {
+            RecomputeStats();
+            UpdateStatRowVisibility();
+        }
         else if (change.Property == SelectionUnitProperty)
         {
             // Row and cell selections are different dimensions — switching starts clean.
@@ -1844,6 +1890,8 @@ public partial class KeplerGrid : TemplatedControl
         _groupByArea = e.NameScope.Find<GroupByPanel>("PART_GroupByArea");
         _columnManager = e.NameScope.Find<ColumnManagerPanel>("PART_ColumnManager");
         _dragLayer = e.NameScope.Find<Panel>("PART_DragLayer");
+        _statRow = e.NameScope.Find<StatRowPresenter>("PART_StatRow");
+        UpdateStatRowVisibility();
         _searchStrip = e.NameScope.Find<Border>("PART_SearchStrip");
         _searchBox = _searchStrip?.GetVisualDescendants().OfType<TextBox>().FirstOrDefault();
         _searchCount = _searchStrip?.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault();
@@ -2062,6 +2110,11 @@ public partial class KeplerGrid : TemplatedControl
         {
             _filterRow.Offset = new Vector(_rowsPresenter.Offset.X, 0);
         }
+
+        if (_statRow is not null)
+        {
+            _statRow.OffsetX = _rowsPresenter.Offset.X;
+        }
     }
 
     private void RebindView(IEnumerable? source)
@@ -2084,10 +2137,12 @@ public partial class KeplerGrid : TemplatedControl
         _view.CollectionChanged += OnViewItemsChanged;
         _view.GroupsChanged += OnViewGroupsChanged;
         _view.GroupDescriptions.CollectionChanged += OnViewGroupDescriptionsChanged;
+        _view.CollectionChanged += (_, _) => RecomputeStats();   // the stat row follows the view's items
         HookEditNotifications(_view);
         _view.AutoFilterMode = AutoFilterMode;
         _view.MaxGroupLevels = MaxGroupLevels;
         PushGroupDescriptions();   // the guarded overload: the mirror holds off
+        RecomputeStats();
         HookSortNotifications(_view);
 
         _provider = new ViewRowProvider(_view);
@@ -2131,6 +2186,7 @@ public partial class KeplerGrid : TemplatedControl
         viewProvider.GroupToggleRequested = _view.ToggleGroupExpansion;   // the raised GroupsChanged rebuilds the walk
         viewProvider.GroupSelectionRequested = OnGroupSelectionRequested;
         viewProvider.GroupCoverage = GetGroupCoverage;
+        viewProvider.GroupStatsText = GroupStatsText;
     }
 
     /// <summary>The group tree changed (levels, expansion of items, edits): rebuild the flat walk.</summary>

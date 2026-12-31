@@ -95,6 +95,7 @@ public class GroupRowContainer : Panel
         Classes = { "kg-group-marker" },
     };
     private readonly TextBlock _key = new() { VerticalAlignment = VerticalAlignment.Center, Classes = { "kg-group-key" } };
+    private readonly TextBlock _stats = new() { VerticalAlignment = VerticalAlignment.Center, Opacity = 0.75, IsVisible = false, Classes = { "kg-group-stats" } };
     private readonly TextBlock _count = new()
     {
         VerticalAlignment = VerticalAlignment.Center,
@@ -175,6 +176,7 @@ public class GroupRowContainer : Panel
         Children.Add(_toggle);
         Children.Add(_key);
         Children.Add(_count);
+        Children.Add(_stats);
         Children.Add(_lines);
 
         _toggle.Click += (_, _) => { if (Group is { } group) ToggleRequested?.Invoke(group); };
@@ -209,6 +211,17 @@ public class GroupRowContainer : Panel
     /// <summary>The rendered item count text, for tests and tooling.</summary>
     public string? CountText => _count.Text;
 
+    /// <summary>The inline stats text shown after the count; empty hides it.</summary>
+    public string? StatsText => _stats.Text;
+
+    /// <summary>Sets the inline stats text (computed per configuration over the group's items).</summary>
+    public void SetStatsText(string text)
+    {
+        _stats.Text = string.IsNullOrEmpty(text) ? null : text;
+        _stats.IsVisible = !string.IsNullOrEmpty(text);
+        InvalidateMeasure();
+    }
+
     /// <summary>The rendered key text, for tests and tooling.</summary>
     public string? KeyText => _key.Text;
 
@@ -218,6 +231,8 @@ public class GroupRowContainer : Panel
         Index = -1;
         _key.Text = null;
         _count.Text = null;
+        _stats.Text = null;
+        _stats.IsVisible = false;
         SelectionState = SelectionCoverage.None;
     }
 

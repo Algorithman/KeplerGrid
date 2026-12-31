@@ -119,6 +119,9 @@ public sealed class ViewRowProvider : IRowProvider
         }
     }
 
+    /// <summary>Computes the inline stats text a group header shows; the grid owns the configurations.</summary>
+    public Func<Group, string>? GroupStatsText { get; set; }
+
     public void BindGroupRow(GroupRowContainer container, int index)
     {
         var row = _flatRows![index];
@@ -137,5 +140,6 @@ public sealed class ViewRowProvider : IRowProvider
             group.ItemCount,
             group.IsExpanded,
             GroupCoverage?.Invoke(group) ?? SelectionCoverage.None);
+        container.SetStatsText(GroupStatsText?.Invoke(group) ?? string.Empty);
     }
 }

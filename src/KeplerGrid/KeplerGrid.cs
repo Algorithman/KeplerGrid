@@ -240,6 +240,13 @@ public partial class KeplerGrid : TemplatedControl
         HookSortNotifications(_view);
         _view.CollectionChanged += OnViewItemsChanged;
         _view.GroupsChanged += OnViewGroupsChanged;
+        // The drag-out gesture rides the grid's bubbling pointer events; the press arms even
+        // when a click trigger (say, click-on-current-cell editing) handles it first.
+        PointerMoved += OnDragOutPointerMoved;
+        PointerReleased += OnDragOutPointerReleased;
+        AddHandler(PointerPressedEvent,
+            (EventHandler<PointerPressedEventArgs>)((_, e) => OnRowsPointerPressedForDragOut(e)),
+            RoutingStrategies.Bubble, handledEventsToo: true);
         HookEditNotifications(_view);
         GotFocus += (_, _) => UpdateSelectionSuppression();
         LostFocus += (_, _) => UpdateSelectionSuppression();
@@ -1211,6 +1218,16 @@ public partial class KeplerGrid : TemplatedControl
             SelectAll();
             e.Handled = true;
             return;
+        }
+
+        // Copy the selection, in every seeded clipboard format at once.
+        if ((e.Key == Key.C || e.Key == Key.Insert) && (e.KeyModifiers & KeyModifiers.Control) != 0)
+        {
+            e.Handled = CopyToClipboard();
+            if (e.Handled)
+            {
+                return;
+            }
         }
 
         if (e.Key == Key.Delete && IsDeleteCommandEnabled && !EditorPopupIsOpen())

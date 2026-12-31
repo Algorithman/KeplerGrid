@@ -34,6 +34,7 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 - Foreign-key lookups (show display values everywhere, edit via combo boxes)
 - Master-detail nested grids
 - Selection: row or cell unit, ranges, group selection
+- Clipboard copy (Ctrl+C) as text, CSV and HTML at once, with replaceable per-format exporters; drag selected content out (opt-in)
 - Built-in search (Ctrl+F, F3 navigation)
 - Stats/aggregates (count, sum, avg, min, max, …) in grid and group footers
 - Settings persistence (column widths, sort, group, filter state)

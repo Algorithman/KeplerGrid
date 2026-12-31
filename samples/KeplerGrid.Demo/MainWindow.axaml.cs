@@ -37,6 +37,12 @@ public partial class MainWindow : Window
         ConfigureDepartmentLookup();
         ConfigureCalculatedColumn();
 
+        // Excel prefers the HTML clipboard flavor over plain text when both are present, and
+        // its HTML paste turns wrap-text on in every cell. Dropping the format makes Ctrl+C
+        // behave like an Excel-to-Excel copy: plain tab-separated text, no wrap, autofit
+        // works. (Word and Outlook would paste the table look instead — a matter of taste.)
+        Grid.ClipboardExporters.Remove(KeplerGrid.HtmlClipboardFormat);
+
         Grid.AfterSelectionChanged += (_, _) => UpdateStatus();
         Grid.CurrentChanged += (_, _) => UpdateStatus();
         Grid.View.CollectionChanged += (_, _) => UpdateStatus();   // sort and filter changes re-render the rows

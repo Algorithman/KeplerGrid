@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -33,6 +34,27 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
     public static readonly StyledProperty<double> RowHeightProperty =
         AvaloniaProperty.Register<RowsPresenter, double>(nameof(RowHeight), defaultValue: 24);
+
+    public static readonly StyledProperty<CardViewMode> CardLayoutProperty =
+        AvaloniaProperty.Register<RowsPresenter, CardViewMode>(nameof(CardLayout));
+
+    public static readonly StyledProperty<double> CardWidthProperty =
+        AvaloniaProperty.Register<RowsPresenter, double>(nameof(CardWidth), defaultValue: 220);
+
+    public static readonly StyledProperty<double> CardFieldHeightProperty =
+        AvaloniaProperty.Register<RowsPresenter, double>(nameof(CardFieldHeight), defaultValue: 22);
+
+    public static readonly StyledProperty<double> CardTitleHeightProperty =
+        AvaloniaProperty.Register<RowsPresenter, double>(nameof(CardTitleHeight), defaultValue: 26);
+
+    public static readonly StyledProperty<double> CardLabelWidthProperty =
+        AvaloniaProperty.Register<RowsPresenter, double>(nameof(CardLabelWidth), defaultValue: 80);
+
+    public static readonly StyledProperty<bool> CardHideEmptyCellsProperty =
+        AvaloniaProperty.Register<RowsPresenter, bool>(nameof(CardHideEmptyCells));
+
+    public static readonly StyledProperty<IDataTemplate?> CardTitleTemplateProperty =
+        AvaloniaProperty.Register<RowsPresenter, IDataTemplate?>(nameof(CardTitleTemplate));
 
     public static readonly StyledProperty<Vector> OffsetProperty =
         AvaloniaProperty.Register<RowsPresenter, Vector>(nameof(Offset), coerce: CoerceOffset);
@@ -87,11 +109,117 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         set => SetValue(RowProviderProperty, value);
     }
 
-    /// <summary>The uniform height of every row. Variable row heights are not supported yet.</summary>
+    /// <summary>The uniform height of every table row. Variable row heights are not supported yet.</summary>
     public double RowHeight
     {
         get => GetValue(RowHeightProperty);
         set => SetValue(RowHeightProperty, value);
+    }
+
+    // ---- Card layout -------------------------------------------------------------------------
+
+    /// <summary>The rows presentation: the table, or record-per-card layouts.</summary>
+    public CardViewMode CardLayout
+    {
+        get => GetValue(CardLayoutProperty);
+        set => SetValue(CardLayoutProperty, value);
+    }
+
+    /// <summary>The width of a card. Per-item overrides (compact resize) take precedence.</summary>
+    public double CardWidth
+    {
+        get => GetValue(CardWidthProperty);
+        set => SetValue(CardWidthProperty, value);
+    }
+
+    /// <summary>The height of one card field row.</summary>
+    public double CardFieldHeight
+    {
+        get => GetValue(CardFieldHeightProperty);
+        set => SetValue(CardFieldHeightProperty, value);
+    }
+
+    /// <summary>The height of the card's title band.</summary>
+    public double CardTitleHeight
+    {
+        get => GetValue(CardTitleHeightProperty);
+        set => SetValue(CardTitleHeightProperty, value);
+    }
+
+    /// <summary>The width of a field's label column.</summary>
+    public double CardLabelWidth
+    {
+        get => GetValue(CardLabelWidthProperty);
+        set => SetValue(CardLabelWidthProperty, value);
+    }
+
+    /// <summary>Whether fields whose value is empty drop out of their card.</summary>
+    public bool CardHideEmptyCells
+    {
+        get => GetValue(CardHideEmptyCellsProperty);
+        set => SetValue(CardHideEmptyCellsProperty, value);
+    }
+
+    /// <summary>The card title's template (data context: the row's item); without it the title is the item's string.</summary>
+    public IDataTemplate? CardTitleTemplate
+    {
+        get => GetValue(CardTitleTemplateProperty);
+        set => SetValue(CardTitleTemplateProperty, value);
+    }
+
+    /// <summary><see langword="true"/> while a card layout serves the rows.</summary>
+    private bool IsCardLayout => CardLayout != CardViewMode.Off;
+
+    /// <summary>One card's per-item size override (compact-card resize); <see langword="null"/> falls back to the defaults.</summary>
+    internal record struct CardSize(double Width, double Height);
+
+    /// <summary>Looks an item's card size override up; set by the grid, which owns the map.</summary>
+    internal Func<object, CardSize?>? CardSizeLookup { get; set; }
+
+    /// <summary>Receives a grip drag's new card size; the grid stores it per item and bumps its version.</summary>
+    internal Action<object, double, double>? CardSizeChanged { get; set; }
+
+    private sealed class CardBand
+    {
+        public int FirstSlot;
+        public int SlotCount;
+        public double Top;
+        public double Height;
+        public double Width;
+    }
+
+    private readonly struct CardRect(double x, double y, double width, double height, bool isCard)
+    {
+        public readonly double X = x;
+        public readonly double Y = y;
+        public readonly double Width = width;
+        public readonly double Height = height;
+        public readonly bool IsCard = isCard;
+    }
+
+    private List<CardBand> _cardBands = new();
+    private double[] _cardBandTops = Array.Empty<double>();
+    private CardRect[] _cardRects = Array.Empty<CardRect>();
+    private double _cardExtentWidth;
+    private (int Count, double ViewportWidth, double CardWidth, double FieldHeight, double TitleHeight, double LabelWidth, int Slots, double RowHeight)? _cardGeometryKey;
+
+    /// <summary>Re-runs the card flow layout without releasing the realized containers (a resize grip drags through here).</summary>
+    internal void InvalidateCardGeometry()
+    {
+        _cardGeometryKey = null;
+        Offset = Offset;   // re-coerce against the new extent
+        InvalidateMeasure();
+        RaiseScrollInvalidated(EventArgs.Empty);
+    }
+
+    /// <summary>The card bands the current geometry built; for tests and tooling.</summary>
+    internal int CardBandCount => _cardBands.Count;
+
+    /// <summary>The flow rectangle of the walk row at <paramref name="index"/>; for tests and tooling.</summary>
+    internal Rect CardRectProbe(int index)
+    {
+        var rect = CardRectOf(index);
+        return new Rect(rect.X, rect.Y, rect.Width, rect.Height);
     }
 
     /// <summary>The logical scroll offset, clamped to the extent.</summary>
@@ -133,12 +261,18 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     // ---- Geometry (uniform vs variable) ---------------------------------------------------------
 
     /// <summary>
-    /// Row geometry: without detail bands every row is `RowHeight` tall and the uniform math
+    /// Row geometry: in card mode the per-row rects carry each card's position and the band
+    /// heights; without detail bands every table row is `RowHeight` tall and the uniform math
     /// runs as before; with bands, `_rowTops` carries each row's top and the lookups become
     /// reads or binary searches over it.
     /// </summary>
     private double RowTop(int index)
     {
+        if (IsCardLayout)
+        {
+            return CardRectOf(index).Y;
+        }
+
         if (_rowTops is null)
         {
             return index * RowHeight;
@@ -149,6 +283,11 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
     private double RowHeightAt(int index)
     {
+        if (IsCardLayout)
+        {
+            return CardRectOf(index).Height;
+        }
+
         if (_rowTops is null)
         {
             return RowHeight;
@@ -158,10 +297,27 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         return _rowTops[i + 1] - _rowTops[i];
     }
 
-    private double TotalHeight => _rowTops is null ? RowCount * RowHeight : _rowTops.Length > 1 ? _rowTops[^1] : 0;
+    private double TotalHeight
+    {
+        get
+        {
+            if (IsCardLayout)
+            {
+                return _cardBandTops.Length > 0 ? _cardBandTops[^1] : 0;
+            }
+
+            return _rowTops is null ? RowCount * RowHeight : _rowTops.Length > 1 ? _rowTops[^1] : 0;
+        }
+    }
 
     private int RowAtY(double y)
     {
+        if (IsCardLayout)
+        {
+            var band = CardBandAtY(y);
+            return band >= 0 ? _cardBands[band].FirstSlot : RowCount;
+        }
+
         if (_rowTops is null)
         {
             return (int)(y / RowHeight);
@@ -215,6 +371,187 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         _rowTops = tops;
     }
 
+    // ---- Card geometry -------------------------------------------------------------------------
+
+    /// <summary>
+    /// Rebuilds the card flow layout: per walk row a rectangle (cards flow left-to-right and
+    /// wrap into bands targeting the viewport width; group rows, the insertion row and detail
+    /// bands take a full-width band of their own), and per band its top and height. The band
+    /// tops drive the variable-height window planner and the vertical scrolling; the band
+    /// height is the tallest card in it. Guarded by a geometry key so a scroll's measure pass
+    /// (which fires per tick) does not re-walk the whole provider.
+    /// </summary>
+    private void RebuildCardGeometry(double viewportWidth, IRowProvider provider)
+    {
+        var key = (provider.Count, viewportWidth, CardWidth, CardFieldHeight, CardTitleHeight, CardLabelWidth,
+            _slots.Count, RowHeight);
+        if (_cardGeometryKey == key && _cardRects.Length == provider.Count)
+        {
+            return;
+        }
+
+        _cardGeometryKey = key;
+
+        // A non-card row (group header, insertion row, detail band) always occupies a band of
+        // its own at full width, at its table height.
+        var cardWidth = Math.Max(1, CardWidth);
+        var uniformHeight = Math.Max(1, CardTitleHeight + _slots.Count * CardFieldHeight);
+        var targetBandWidth = Math.Max(viewportWidth, cardWidth);
+
+        var bands = new List<CardBand>();
+        var rects = new CardRect[provider.Count];
+        var tops = new List<double> { 0 };
+
+        double x = 0;
+        double bandHeight = 0;
+        var bandFirst = 0;
+        var bandHasCards = false;
+
+        void CloseBand(int endSlotExclusive)
+        {
+            if (!bandHasCards)
+            {
+                return;
+            }
+
+            bands.Add(new CardBand { FirstSlot = bandFirst, SlotCount = endSlotExclusive - bandFirst, Top = tops[^1], Height = bandHeight, Width = x });
+            tops.Add(tops[^1] + bandHeight);
+            bandHasCards = false;
+        }
+
+        for (var i = 0; i < provider.Count; i++)
+        {
+            var kind = provider.GetRowKind(i);
+            if (kind is RowKind.Item or RowKind.DetailItem)
+            {
+                var (width, height) = CardSizeOf(provider.GetItem(i), cardWidth, uniformHeight);
+                if (bandHasCards && x + width > targetBandWidth)
+                {
+                    CloseBand(i);
+                    x = 0;
+                    bandHeight = 0;
+                    bandFirst = i;
+                }
+
+                rects[i] = new CardRect(x, tops[^1], width, height, isCard: true);
+                x += width;
+                bandHeight = Math.Max(bandHeight, height);
+                bandHasCards = true;
+            }
+            else
+            {
+                CloseBand(i);
+                x = 0;
+                bandHeight = 0;
+
+                var height = kind == RowKind.DetailBand ? provider.GetDetailHeight(i) : RowHeight;
+                rects[i] = new CardRect(0, tops[^1], targetBandWidth, height, isCard: false);
+                bands.Add(new CardBand { FirstSlot = i, SlotCount = 1, Top = tops[^1], Height = height, Width = targetBandWidth });
+                tops.Add(tops[^1] + height);
+                bandFirst = i + 1;
+            }
+        }
+
+        CloseBand(provider.Count);
+
+        _cardBands = bands;
+        _cardBandTops = tops.ToArray();
+        _cardRects = rects;
+        _cardExtentWidth = bands.Count == 0 ? 0 : bands.Max(b => b.Width);
+    }
+
+    private (double Width, double Height) CardSizeOf(object? item, double cardWidth, double uniformHeight)
+    {
+        if (item is not null && CardSizeLookup?.Invoke(item) is { } size)
+        {
+            return (Math.Max(1, size.Width), Math.Max(1, size.Height));
+        }
+
+        return (cardWidth, uniformHeight);
+    }
+
+    private CardRect CardRectOf(int index) =>
+        index >= 0 && index < _cardRects.Length ? _cardRects[index] : default;
+
+    /// <summary>The band containing <paramref name="y"/> (binary search over the band tops), or -1.</summary>
+    private int CardBandAtY(double y)
+    {
+        var lo = 0;
+        var hi = _cardBands.Count - 1;
+        while (lo < hi)
+        {
+            var mid = (lo + hi + 1) / 2;
+            if (_cardBandTops[mid] <= y)
+            {
+                lo = mid;
+            }
+            else
+            {
+                hi = mid - 1;
+            }
+        }
+
+        return lo >= 0 && lo < _cardBands.Count ? lo : -1;
+    }
+
+    /// <summary>
+    /// The walk row and columns-collection index under a presenter-local point in card mode:
+    /// the band gives the candidate cards, x picks the card, y inside it picks the field.
+    /// </summary>
+    private (int Row, int Column)? CardHitTest(Point position)
+    {
+        if (_cardBands.Count == 0 || position.Y < 0)
+        {
+            return null;
+        }
+
+        var band = CardBandAtY(position.Y);
+        if (band < 0)
+        {
+            return null;
+        }
+
+        var first = _cardBands[band].FirstSlot;
+        var count = _cardBands[band].SlotCount;
+        var row = -1;
+        var cardY = 0d;
+        var cardHeight = 0d;
+        for (var i = first; i < first + count; i++)
+        {
+            var rect = CardRectOf(i);
+            if (position.X >= rect.X && position.X < rect.X + rect.Width)
+            {
+                row = i;
+                cardY = rect.Y;
+                cardHeight = rect.Height;
+                break;
+            }
+        }
+
+        if (row < 0)
+        {
+            // Between cards (or over a gap): the band's first card row carries the press as a
+            // row-level hit, matching the table's out-of-slot behavior.
+            return (first, -1);
+        }
+
+        if (position.Y < cardY + CardTitleHeight || position.Y >= cardY + cardHeight)
+        {
+            return (row, -1);   // over the title band or past the fields: row-level hit
+        }
+
+        var fieldIndex = (int)((position.Y - cardY - CardTitleHeight) / Math.Max(1, CardFieldHeight));
+        if (fieldIndex < 0 || fieldIndex >= _slots.Count)
+        {
+            return (row, -1);
+        }
+
+        // Every card carries every visible column as a field, in slot (display) order.
+        var column = _slots[fieldIndex].Column;
+        var columnIndex = Columns?.IndexOf(column) ?? -1;
+        return (row, columnIndex);
+    }
+
     /// <summary>The visual row at a pixel offset (the scroll tip's lookup).</summary>
     internal int VisualRowAtOffset(double y)
     {
@@ -223,12 +560,19 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
             return -1;
         }
 
+        if (IsCardLayout)
+        {
+            var band = CardBandAtY(Math.Clamp(y, 0, Math.Max(0, TotalHeight - 1)));
+            return band >= 0 ? _cardBands[band].FirstSlot : 0;
+        }
+
         return Math.Clamp(RowAtY(y), 0, RowCount - 1);
     }
 
     public void InvalidateRows()
     {
         RebuildRowTops();
+        _cardGeometryKey = null;   // the walk changed: per-item card sizes may sit at other positions now
         ReleaseAll();
         Offset = Offset;   // re-coerce against the new extent (a shrunken row set)
         InvalidateMeasure();
@@ -647,6 +991,11 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
     /// <summary>The row/column under a presenter-local point; the row must exist, the column only when over a slot. Presses on the row-selector pane report the <see cref="SelectorColumn"/> sentinel.</summary>
     internal (int Row, int Column)? HitTest(Point position)
     {
+        if (IsCardLayout)
+        {
+            return CardHitTest(position);
+        }
+
         if (TotalHeight <= 0 || position.Y < 0)
         {
             return null;
@@ -863,6 +1212,18 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         {
             InvalidateRows();
         }
+        else if (change.Property == CardLayoutProperty
+            || change.Property == CardWidthProperty
+            || change.Property == CardFieldHeightProperty
+            || change.Property == CardTitleHeightProperty
+            || change.Property == CardLabelWidthProperty
+            || change.Property == CardHideEmptyCellsProperty
+            || change.Property == CardTitleTemplateProperty)
+        {
+            // A geometry-affecting card change releases everything: containers flip between
+            // card and table rendering, and the flow re-plans from scratch.
+            InvalidateRows();
+        }
         else if (change.Property == OffsetProperty)
         {
             InvalidateMeasure();
@@ -971,6 +1332,25 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         // layout; the provider re-derives per pass (the slot list is re-allocated every pass).
         provider.UpdateColumnLayout(_slots, _visibleIndexes, _fixedCount, _fixedWidth, _columnsWidth);
 
+        if (IsCardLayout)
+        {
+            // Card mode: the slot layout still exists (it orders the fields), but the geometry
+            // is the card flow — bands of wrapped cards, planned as a variable-height window.
+            RebuildCardGeometry(viewportWidth, provider);
+            var (firstBand, bandCount) = ViewportPlanner.ComputeVariableWindow(Offset.Y, viewportHeight, _cardBandTops);
+            var firstSlot = _cardBands.Count > 0 ? _cardBands[firstBand].FirstSlot : 0;
+            var slotCount = 0;
+            for (var b = firstBand; b < firstBand + bandCount && b < _cardBands.Count; b++)
+            {
+                slotCount += _cardBands[b].SlotCount;
+            }
+
+            ExecutePlan(provider, firstSlot, slotCount, rowHeight, slotsChanged);
+            return new Size(
+                _cardExtentWidth,
+                _cardBands.Count > 0 ? _cardBandTops[Math.Min(firstBand + bandCount, _cardBands.Count)] - _cardBandTops[firstBand] : 0);
+        }
+
         var (first, count) = _rowTops is null
             ? ViewportPlanner.ComputeWindow(Offset.Y, viewportHeight, rowHeight, provider.Count)
             : ViewportPlanner.ComputeVariableWindow(Offset.Y, viewportHeight, _rowTops);
@@ -993,6 +1373,15 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
             if (index >= 0)
             {
+                if (IsCardLayout)
+                {
+                    // Cards arrange at their flow position; full-width rows (groups, insertion,
+                    // detail bands) span their band.
+                    var rect = CardRectOf(index);
+                    child.Arrange(new Rect(rect.X, rect.Y, rect.IsCard ? rect.Width : _cardExtentWidth, rect.Height));
+                    continue;
+                }
+
                 child.Arrange(new Rect(0, RowTop(index), _columnsWidth, RowHeightAt(index)));
             }
         }
@@ -1079,7 +1468,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
                 _containers[index] = container;
                 Children.Add(container);
                 container.InvalidateMeasure();
-                container.Measure(new Size(_columnsWidth, rowHeight));
+                container.Measure(new Size(IsCardLayout ? _cardExtentWidth : _columnsWidth, rowHeight));
             }
             else if (provider.GetRowKind(index) is RowKind.Item or RowKind.DetailItem)
             {
@@ -1096,20 +1485,46 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
                 container.Item = provider.GetItem(index);
                 container.Kind = provider.GetRowKind(index);
                 container.IsDetailItem = container.Kind == RowKind.DetailItem;
-                container.UpdateCells(
-                    layout?.Slots ?? slots,
-                    layout?.VisibleIndexes ?? _visibleIndexes,
-                    layout?.FixedCount ?? _fixedCount,
-                    layout?.FixedWidth ?? _fixedWidth,
-                    Offset.X, _cellPools);
-                provider.BindItemRow(container, index);
+
+                double measureWidth;
+                double measureHeight;
+                if (IsCardLayout)
+                {
+                    // A card shows every field: no windowing, no fixed region, no selector pane.
+                    // Its size comes from the flow layout (per-item overrides included).
+                    container.IsCard = true;
+                    container.SelectorWidth = 0;
+                    container.CardTitleTemplate = CardTitleTemplate;
+                    container.CardLabelWidth = CardLabelWidth;
+                    container.CardTitleHeight = CardTitleHeight;
+                    container.CardFieldHeight = CardFieldHeight;
+                    container.CardResizable = CardLayout == CardViewMode.CompactCard;
+                    container.UpdateCardCells(slots, _cellPools);
+                    provider.BindItemRow(container, index);
+                    container.ApplyCardFields(CardHideEmptyCells);
+                    var rect = CardRectOf(index);
+                    measureWidth = rect.Width;
+                    measureHeight = rect.Height;
+                }
+                else
+                {
+                    container.UpdateCells(
+                        layout?.Slots ?? slots,
+                        layout?.VisibleIndexes ?? _visibleIndexes,
+                        layout?.FixedCount ?? _fixedCount,
+                        layout?.FixedWidth ?? _fixedWidth,
+                        Offset.X, _cellPools);
+                    provider.BindItemRow(container, index);
+                    measureWidth = layout?.ColumnsWidth ?? _columnsWidth;
+                    measureHeight = rowHeight;
+                }
 
                 // Attach before measuring: measuring a detached control applies styling with no
                 // style parent and marks it done, so the theme would never reach the row.
                 _containers[index] = container;
                 Children.Add(container);
                 container.InvalidateMeasure();
-                container.Measure(new Size(layout?.ColumnsWidth ?? _columnsWidth, rowHeight));
+                container.Measure(new Size(measureWidth, measureHeight));
             }
             else if (provider.GetRowKind(index) == RowKind.DetailBand)
             {
@@ -1120,7 +1535,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
                 _detailContainers[index] = band;
                 Children.Add(band);
                 band.InvalidateMeasure();
-                band.Measure(new Size(_columnsWidth, RowHeightAt(index)));
+                band.Measure(new Size(IsCardLayout ? _cardExtentWidth : _columnsWidth, RowHeightAt(index)));
             }
             else
             {
@@ -1131,7 +1546,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
                 _groupContainers[index] = container;
                 Children.Add(container);
                 container.InvalidateMeasure();
-                container.Measure(new Size(_columnsWidth, rowHeight));
+                container.Measure(new Size(IsCardLayout ? _cardExtentWidth : _columnsWidth, rowHeight));
             }
         }
 
@@ -1200,28 +1615,59 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
                 }
 
                 var layout = keptKind == RowKind.Item || keptKind == RowKind.DetailItem ? provider.GetRowLayout(index) : null;
-                var changed = container.UpdateCells(
-                    layout?.Slots ?? slots,
-                    layout?.VisibleIndexes ?? _visibleIndexes,
-                    layout?.FixedCount ?? _fixedCount,
-                    layout?.FixedWidth ?? _fixedWidth,
-                    Offset.X, _cellPools) || kindChanged;
-                if (changed)
+                bool changed;
+                double measureWidth;
+                double measureHeight;
+                if (IsCardLayout && (keptKind == RowKind.Item || keptKind == RowKind.DetailItem))
                 {
-                    if (keptKind != RowKind.InsertionRow)
+                    container.CardTitleTemplate = CardTitleTemplate;
+                    container.CardLabelWidth = CardLabelWidth;
+                    container.CardTitleHeight = CardTitleHeight;
+                    container.CardFieldHeight = CardFieldHeight;
+                    container.CardResizable = CardLayout == CardViewMode.CompactCard;
+                    changed = container.UpdateCardCells(slots, _cellPools) || kindChanged;
+                    if (changed)
                     {
                         container.ItemIndex = provider.GetItemIndex(index) ?? -1;
                         provider.BindItemRow(container, index);
+                        container.ApplyCardFields(CardHideEmptyCells);
                     }
+
+                    // The card's size (per-item overrides included) can change under it on every
+                    // geometry rebuild: kept cards re-measure unconditionally.
+                    var rect = CardRectOf(index);
+                    measureWidth = rect.Width;
+                    measureHeight = rect.Height;
+                    container.InvalidateMeasure();
+                }
+                else
+                {
+                    changed = container.UpdateCells(
+                        layout?.Slots ?? slots,
+                        layout?.VisibleIndexes ?? _visibleIndexes,
+                        layout?.FixedCount ?? _fixedCount,
+                        layout?.FixedWidth ?? _fixedWidth,
+                        Offset.X, _cellPools) || kindChanged;
+                    if (changed)
+                    {
+                        if (keptKind != RowKind.InsertionRow)
+                        {
+                            container.ItemIndex = provider.GetItemIndex(index) ?? -1;
+                            provider.BindItemRow(container, index);
+                        }
+                    }
+
+                    measureWidth = layout?.ColumnsWidth ?? _columnsWidth;
+                    measureHeight = rowHeight;
                 }
 
-                if (changed || slotsChanged || layout is not null)
+                if (changed || slotsChanged || layout is not null || IsCardLayout)
                 {
                     // Invalidate first: a row whose layout inputs moved must re-measure and mark
                     // its arrange dirty, or the next arrange pass skips the identical rect and
                     // the cells keep their old positions.
                     container.InvalidateMeasure();
-                    container.Measure(new Size(layout?.ColumnsWidth ?? _columnsWidth, rowHeight));
+                    container.Measure(new Size(measureWidth, measureHeight));
                 }
             }
             else if (_groupContainers.TryGetValue(index, out var groupContainer))
@@ -1244,7 +1690,11 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         container.PointerEntered += (_, _) => RowPointerChanged?.Invoke(container, true);
         container.PointerExited += (_, _) => RowPointerChanged?.Invoke(container, false);
         container.CellPointerChanged += (cell, entered) => CellPointerChanged?.Invoke(cell, entered);
+        container.CardResized += OnCardResized;
     }
+
+    private void OnCardResized(object item, double width, double height) =>
+        CardSizeChanged?.Invoke(item, width, height);
 
     /// <summary>
     /// Releases every container — except, unless <paramref name="force"/>, the pinned (editing)
@@ -1306,6 +1756,11 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
         container.HasValidationError = false;   // same story: re-stamped on realize, never carried into the pool
         container.IsValidationErrorRestrictive = false;
         container.ValidationError = null;
+        container.IsCard = false;   // card state re-stamps at realize; never carried into the pool
+        container.CardTitleTemplate = null;
+        container.CardResizable = false;
+        container.CardResized = null;
+        container.CurrentCardSize = default;
     }
 
     private void OnEffectiveViewportChanged(object? sender, EffectiveViewportChangedEventArgs e)
@@ -1322,7 +1777,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
 
     // ---- Logical scrolling -------------------------------------------------------------------
 
-    public Size Extent => new(_columnsWidth, TotalHeight);
+    public Size Extent => new(IsCardLayout ? _cardExtentWidth : _columnsWidth, TotalHeight);
 
     public Size Viewport => _viewport;
 
@@ -1371,7 +1826,7 @@ public class RowsPresenter : ColumnLayoutPanel, ILogicalScrollable
             y = bottom - _viewport.Height;
         }
 
-        if (columnIndex is { } column && _viewport.Width > 0)
+        if (columnIndex is { } column && _viewport.Width > 0 && !IsCardLayout)
         {
             var slotIndex = SlotIndexOfColumn(column);
             if (slotIndex >= _fixedCount)

@@ -110,6 +110,16 @@
         <Setter Property="FontSize" Value="9" />
     </Style>
 
+
+    <!-- Cards: the title band and the field labels -->
+    <Style Selector="kgc|RowContainer:card TextBlock.kg-card-title">
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="kgc|RowContainer:card TextBlock.kg-card-field-label">
+        <Setter Property="Opacity" Value="0.65" />
+        <Setter Property="FontSize" Value="11" />
+    </Style>
+
     <!-- Headers -->
     <Style Selector="kgc|HeaderContainer">
         <Setter Property="FilterActiveForeground" Value="{DynamicResource KeplerGridAccentBrush}" />

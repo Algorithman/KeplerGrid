@@ -128,6 +128,16 @@
         <Setter Property="Foreground" Value="{DynamicResource KeplerGridZuneCellErrorBrush}" />
     </Style>
 
+
+    <!-- Cards: the title band and the field labels -->
+    <Style Selector="kgc|RowContainer:card TextBlock.kg-card-title">
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="kgc|RowContainer:card TextBlock.kg-card-field-label">
+        <Setter Property="Opacity" Value="0.65" />
+        <Setter Property="FontSize" Value="11" />
+    </Style>
+
     <!-- The group-by bar -->
     <Style Selector="kgc|GroupByPanel">
         <Setter Property="Background" Value="{DynamicResource KeplerGridZuneGroupByBrush}" />

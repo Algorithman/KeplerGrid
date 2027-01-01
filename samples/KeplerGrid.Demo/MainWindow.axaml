@@ -39,6 +39,7 @@
             <CheckBox x:Name="OrdersCheck" Content="Master-detail: orders" Margin="0,0,16,0" IsCheckedChanged="OnOrdersChanged" />
             <CheckBox x:Name="DetailCheck" Content="Detail visualization" IsChecked="True" Margin="0,0,16,0" IsCheckedChanged="OnDetailChanged" />
             <CheckBox x:Name="FlattenCheck" Content="Flatten details" Margin="0,0,16,0" IsCheckedChanged="OnFlattenChanged" />
+            <CheckBox x:Name="CardsCheck" Content="Cards" Margin="0,0,16,0" IsCheckedChanged="OnCardsChanged" />
             <CheckBox x:Name="AlternatingCheck" Content="Alternating rows" Margin="0,0,16,0" IsCheckedChanged="OnAlternatingChanged" />
             <StackPanel Orientation="Horizontal" Spacing="4" Margin="0,0,16,0">
                 <TextBlock VerticalAlignment="Center" Text="Theme:" />

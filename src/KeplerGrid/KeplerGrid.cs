@@ -140,13 +140,24 @@ public partial class KeplerGrid : TemplatedControl
             nameScope.Register("PART_HeadersPresenter", headers);
             nameScope.Register("PART_RowsPresenter", rows);
 
-            filterRow.Bind(Control.IsVisibleProperty, parent.GetObservable(ShowFilterRowProperty));
+            // The filter row and column manager show or hide through UpdateSurfaceVisibilities:
+            // a card mode hides every table-only surface, so the plain flag bindings would fight it.
             filterRow.Bind(ColumnLayoutPanel.FixedColumnCountProperty, parent.GetObservable(FixedColumnCountProperty));
             filterRow.Bind(FilterRowPresenter.ApplyFilterDelayProperty, parent.GetObservable(ApplyFilterDelayProperty));
-            manager.Bind(Control.IsVisibleProperty, parent.GetObservable(ShowColumnManagerProperty));
+            manager.Bind(ColumnLayoutPanel.FixedColumnCountProperty, parent.GetObservable(FixedColumnCountProperty));
             headers.Bind(ColumnLayoutPanel.FixedColumnCountProperty, parent.GetObservable(FixedColumnCountProperty));
             headers.Bind(HeadersPresenter.ShowSortIndexProperty, parent.GetObservable(ShowSortIndexProperty));
             rows.Bind(ColumnLayoutPanel.FixedColumnCountProperty, parent.GetObservable(FixedColumnCountProperty));
+
+            // The card-view knobs flow straight through; the grid manages which table-only
+            // surfaces are visible over which mode (UpdateSurfaceVisibilities).
+            rows.Bind(RowsPresenter.CardLayoutProperty, parent.GetObservable(CardViewProperty));
+            rows.Bind(RowsPresenter.CardWidthProperty, parent.GetObservable(CardWidthProperty));
+            rows.Bind(RowsPresenter.CardFieldHeightProperty, parent.GetObservable(CardFieldHeightProperty));
+            rows.Bind(RowsPresenter.CardTitleHeightProperty, parent.GetObservable(CardTitleHeightProperty));
+            rows.Bind(RowsPresenter.CardLabelWidthProperty, parent.GetObservable(CardLabelWidthProperty));
+            rows.Bind(RowsPresenter.CardHideEmptyCellsProperty, parent.GetObservable(CardHideEmptyCellsProperty));
+            rows.Bind(RowsPresenter.CardTitleTemplateProperty, parent.GetObservable(CardTitleTemplateProperty));
 
             // Each surface renders inside a clipping viewport; the surfaces themselves carry the
             // scroll transforms (headers only horizontal — pinned vertically — rows both ways).
@@ -1193,6 +1204,13 @@ public partial class KeplerGrid : TemplatedControl
     {
         base.OnPropertyChanged(change);
 
+        if (change.Property == CardViewProperty
+            || change.Property == ShowFilterRowProperty
+            || change.Property == ShowColumnManagerProperty)
+        {
+            UpdateSurfaceVisibilities();
+        }
+
         if (change.Property == ItemsSourceProperty)
         {
             RebindView(change.NewValue as IEnumerable);
@@ -2057,8 +2075,8 @@ public partial class KeplerGrid : TemplatedControl
         _columnManager = e.NameScope.Find<ColumnManagerPanel>("PART_ColumnManager");
         _dragLayer = e.NameScope.Find<Panel>("PART_DragLayer");
         _statRow = e.NameScope.Find<StatRowPresenter>("PART_StatRow");
-        UpdateStatRowVisibility();
-                if (e.NameScope.Find<ScrollViewer>("PART_RowsScroll") is { } rowsScroll)
+        UpdateSurfaceVisibilities();
+        if (e.NameScope.Find<ScrollViewer>("PART_RowsScroll") is { } rowsScroll)
         {
             HookScrollTips(rowsScroll);
         }
@@ -2100,6 +2118,8 @@ public partial class KeplerGrid : TemplatedControl
             _rowsPresenter.CellPointerChanged += OnCellPointerChanged;
             _rowsPresenter.EditSurfaceChanged += RefreshCellStates;
             _rowsPresenter.GotFocus += OnRowsGotFocus;   // focus landing in a displayed editor starts its edit
+            _rowsPresenter.CardSizeLookup = item => _cardSizes.TryGetValue(item, out var size) ? size : null;
+            _rowsPresenter.CardSizeChanged = OnCardResized;
         }
 
         if (_headersPresenter is not null)

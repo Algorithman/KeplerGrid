@@ -33,8 +33,8 @@ Items marked ★ are the ones which are highest priority for the Avalonia MVP.
 - [ ] ★ Per-column gates: `AllowSort`, `AllowGroup`, `AllowAutoFilter`, `AllowAdvancedFilter`
 - [ ] ★ `ForeignKeyConfiguration` — lookup list (`ItemsSource`, `ValuePath`, `DisplayMemberPath`) so the **display value** is shown everywhere: read cells, group headers, filter editors, distinct-values list, scroll tips; default ComboBox editor; auto-config from data relations
 - [ ] `DraggableStatus` (`Draggable` / `FirstUndraggable` / `LastUndraggable` — pins edge columns)
-- [ ] `CellSpanningDirection` (None / Row / Column / Both) + conflict resolution mode
-- [ ] Merged headers (`MergedHeaders` — multi-column super headers) and `MergedColumn` (several real columns under one editable "super column" with its own editor tree)
+- [ ] `CellSpanningDirection` (None / Row / Column / Both) + conflict resolution mode *(skipped for now — vertical category spans are the real value but not yet needed; the enum + the `Column.CellSpanningDirection` hook stay as the seed)*
+- [ ] Merged headers (`MergedHeaders` — multi-column super headers) and `MergedColumn` (several real columns under one editable "super column" with its own editor tree) *(skipped by decision — header-band grouping only, no cell-level functionality in the reference; revisit if multi-level headers are ever needed)*
 - [ ] `UnboundColumn` (display-only, never editable)
 - [ ] `DefaultFilterCriterionType` per column (local addition: seeded from the app's `[FilterOperator]` attribute — controls what a bare value typed in the filter row means)
 
@@ -42,7 +42,7 @@ Items marked ★ are the ones which are highest priority for the Avalonia MVP.
 
 - [ ] ★ **TableView** — classic grid: horizontal/vertical grid lines (brush + thickness), alternating rows, row-selector pane, column stretch modes (`None`/`First`/`Last`/`All` + min width), row resize
 - [ ] ★ **TableflowView** (TableView subclass) — *sticky/frozen* headers, footers, group headers/footers and parent rows while scrolling; animated column reordering; row fade-in; animated scrolling; flattened group rendering; `ContainerHeight` row height; deferrable loading
-- [ ] **CardView / CompactCardView** — record-per-card layout: `CardWidth`, card resize (compact only), `HideEmptyCells`, separator pen, card title templates (filter/insertion/stat titles), decorative background palettes (14 data-grid brushes, 3 card palettes)
+- [x] **CardView / CompactCardView** — record-per-card layout over the same walk, cells, selection and editing as the table (`grid.CardView`: Off / Card / CompactCard): title (item string or `CardTitleTemplate`) + one field (label + pooled cell) per visible column, flowing and wrapping into viewport-sized bands; `CardWidth`, `CardFieldHeight`, `CardTitleHeight`, `CardLabelWidth`, `HideEmptyCells` (`CardHideEmptyCells` — fields drop, uniform height stays), compact per-item resize grips; group/insertion/detail rows take full-width bands; table-only surfaces hide over cards *(deferred: variable card heights, per-card content templates, separator pen, decorative palettes, filter/insertion/stat cards)*
 - [ ] **TreeGridflowView** — flattened hierarchical (tree) layout with multi-context cell spanning
 - [ ] ★ Header/footer zones per view: `FixedHeaders` / `FixedFooters` (pinned, don't scroll) and `Headers` / `Footers` (scrolling) — arbitrary content rows can be stacked there (group-by area, filter row, column manager, stat rows…)
 - [ ] Fixed columns: `FixedColumnCount` pins left-most columns outside horizontal scroll; draggable **fixed-column splitter** moves columns across the boundary; drop marks while dragging

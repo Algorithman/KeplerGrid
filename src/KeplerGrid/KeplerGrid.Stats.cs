@@ -64,7 +64,7 @@ public partial class KeplerGrid
     {
         if (_statRow is not null)
         {
-            var requested = _statCells.Count > 0 || AutoCreateStatCells;
+            var requested = (_statCells.Count > 0 || AutoCreateStatCells) && CardView == CardViewMode.Off;
             LastVisibilityRequest = requested;
             _statRow.IsVisible = requested;
         }

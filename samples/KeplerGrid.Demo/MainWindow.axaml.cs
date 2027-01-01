@@ -377,6 +377,10 @@ public partial class MainWindow : Window
             ? MasterDetailLayoutMode.Flatten
             : MasterDetailLayoutMode.Nested;
 
+    /// <summary>Switches the rows surface between the table and record-per-card layouts.</summary>
+    private void OnCardsChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        Grid.CardView = CardsCheck.IsChecked == true ? CardViewMode.Card : CardViewMode.Off;
+
     // ---- Themes -------------------------------------------------------------------------------
     //
     // The grid's look is a StyleInclude: KeplerGrid.Themes ships the default look (light/dark)

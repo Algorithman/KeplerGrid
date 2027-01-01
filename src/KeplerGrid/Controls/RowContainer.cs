@@ -4,6 +4,8 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
+using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Media;
 using KeplerGrid;
@@ -73,6 +75,17 @@ public class RowContainer : Panel
     public static readonly StyledProperty<bool> IsEditingProperty =
         AvaloniaProperty.Register<RowContainer, bool>(nameof(IsEditing));
 
+    /// <summary>The card frame in card mode (a card paints a border instead of grid lines). Themeable.</summary>
+    public static readonly StyledProperty<IBrush?> CardBorderBrushProperty =
+        AvaloniaProperty.Register<RowContainer, IBrush?>(nameof(CardBorderBrush), defaultValue: new SolidColorBrush(Color.FromRgb(0xD0, 0xD0, 0xD0)));
+
+    /// <summary>The card frame brush in card mode; <see langword="null"/> for none.</summary>
+    public IBrush? CardBorderBrush
+    {
+        get => GetValue(CardBorderBrushProperty);
+        set => SetValue(CardBorderBrushProperty, value);
+    }
+
     private readonly Border _selectorPane = new() { Background = Brushes.Transparent, Width = 0, ClipToBounds = true, Classes = { "kg-row-selector" } };
     private readonly TextBlock _selectorGlyph = new()
     {
@@ -102,6 +115,70 @@ public class RowContainer : Panel
     private readonly CellRegionPanel _fixedCells = new();
     private readonly CellRegionPanel _scrollCells = new();
     private readonly Dictionary<Column, CellContainer> _cells = new();
+
+    // The card-mode surface: a title band and vertically stacked fields (label + cell) — the
+    // regions above stay for the table layout and hide while a card renders.
+    private readonly TextBlock _cardTitleText = new()
+    {
+        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+        TextTrimming = TextTrimming.CharacterEllipsis,
+        Margin = new Thickness(6, 0),
+        Classes = { "kg-card-title" },
+    };
+    private readonly ContentPresenter _cardTitlePresenter = new() { Classes = { "kg-card-title" } };
+    private readonly StackPanel _cardFields = new();
+    private readonly Border _cardGrip = new()
+    {
+        Width = 8,
+        Height = 8,
+        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right,
+        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Bottom,
+        Margin = new Thickness(0, 0, 2, 2),
+        Background = Brushes.Transparent,   // hit-testable; a theme may draw the grip
+        Cursor = new Cursor(StandardCursorType.BottomRightCorner),
+        IsVisible = false,
+        Classes = { "kg-card-grip" },
+    };
+
+    /// <summary>One card field: the column's label beside its cell.</summary>
+    private sealed class CardFieldRow : Panel
+    {
+        public readonly TextBlock Label = new()
+        {
+            VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(6, 0, 0, 0),
+            Classes = { "kg-card-field-label" },
+        };
+
+        public readonly CellContainer Cell = null!;
+
+        public CardFieldRow(CellContainer cell)
+        {
+            Cell = cell;
+            Children.Add(Label);
+            Children.Add(cell);
+        }
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            var labelWidth = Label.Width;
+            Label.Measure(new Size(labelWidth, availableSize.Height));
+            Cell.Measure(new Size(Math.Max(0, availableSize.Width - labelWidth), availableSize.Height));
+            return new Size(availableSize.Width, Math.Max(Label.DesiredSize.Height, Cell.DesiredSize.Height));
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            var labelWidth = Math.Min(Label.Width, finalSize.Width);
+            Label.Arrange(new Rect(0, 0, labelWidth, finalSize.Height));
+            Cell.Arrange(new Rect(labelWidth, 0, Math.Max(0, finalSize.Width - labelWidth), finalSize.Height));
+            return finalSize;
+        }
+    }
+
+    private readonly Dictionary<Column, CardFieldRow> _fieldRows = new();
+    private readonly List<CardFieldRow> _fieldOrder = new();
     private int _index = -1;
     private double _fixedWidth;
     private double _offsetX;
@@ -325,9 +402,12 @@ public class RowContainer : Panel
         }
     }
 
-    /// <summary>The currently realized cells of this row, fixed and scroll regions combined.</summary>
+    /// <summary>The currently realized cells of this row: table regions and card fields combined.</summary>
     public IReadOnlyList<CellContainer> Cells =>
-        _fixedCells.Children.OfType<CellContainer>().Concat(_scrollCells.Children.OfType<CellContainer>()).ToList();
+        _fixedCells.Children.OfType<CellContainer>()
+            .Concat(_scrollCells.Children.OfType<CellContainer>())
+            .Concat(_fieldRows.Values.Select(r => r.Cell))
+            .ToList();
 
     // The row's backdrops paint under the cells, its grid lines and current frame over them.
     private readonly ChromeLayer _backdrop;
@@ -363,7 +443,205 @@ public class RowContainer : Panel
                 DetailToggleRequested?.Invoke(Item);
             }
         };
+
+        Children.Add(_cardTitleText);
+        Children.Add(_cardTitlePresenter);
+        Children.Add(_cardFields);
+        Children.Add(_cardGrip);
+
+        _cardGrip.PointerPressed += OnCardGripPressed;
+        _cardGrip.PointerMoved += OnCardGripMoved;
+        _cardGrip.PointerReleased += OnCardGripReleased;
+        _cardGrip.PointerCaptureLost += (_, _) => _cardResizing = false;
     }
+
+    // ---- Card mode ---------------------------------------------------------------------------
+
+    private bool _isCard;
+
+    /// <summary>Whether the row renders as a record card (fields stacked vertically) instead of the table row. The presenter drives it at realize.</summary>
+    internal bool IsCard
+    {
+        get => _isCard;
+        set
+        {
+            if (_isCard == value)
+            {
+                return;
+            }
+
+            _isCard = value;
+            PseudoClasses.Set(":card", value);
+            ClipToBounds = value;   // a card resized below its content clips; rows must not
+            _fixedCells.IsVisible = !value;
+            _scrollCells.IsVisible = !value;
+            _selectorPane.IsVisible = !value;
+            _detailToggle.IsVisible = false;   // re-stamped by SetDetailToggle on the next bind
+            _cardFields.IsVisible = value;
+            _cardGrip.IsVisible = value && CardResizable;
+            _lines.InvalidateVisual();   // a card paints a border, not grid lines
+            InvalidateMeasure();
+        }
+    }
+
+    /// <summary>The card title template (data context: the row's item); <see langword="null"/> shows the item's string. Pushed at realize.</summary>
+    internal IDataTemplate? CardTitleTemplate { get; set; }
+
+    /// <summary>The width of a card field's label column. Pushed at realize.</summary>
+    internal double CardLabelWidth { get; set; } = 80;
+
+    /// <summary>The height of the card's title band. Pushed at realize.</summary>
+    internal double CardTitleHeight { get; set; } = 26;
+
+    /// <summary>The height of one card field row. Pushed at realize.</summary>
+    internal double CardFieldHeight { get; set; } = 22;
+
+    /// <summary>Whether the card shows a resize grip (compact-card mode). Pushed at realize.</summary>
+    internal bool CardResizable
+    {
+        get;
+        set
+        {
+            field = value;
+            _cardGrip.IsVisible = value && _isCard;
+        }
+    }
+
+    /// <summary>The size the presenter last placed this card at — the resize grip's start point.</summary>
+    internal Size CurrentCardSize { get; set; }
+
+    /// <summary>Raised during a grip drag with the item and the pointer-derived size (unclamped). Rewired per bind.</summary>
+    internal Action<object, double, double>? CardResized { get; set; }
+
+    private bool _cardResizing;
+    private Point _cardResizeOrigin;
+    private Size _cardResizeStart;
+
+    private void OnCardGripPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!IsCard || Item is null || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+
+        _cardResizing = true;
+        _cardResizeOrigin = e.GetPosition(this);
+        _cardResizeStart = CurrentCardSize;
+        e.Pointer.Capture(_cardGrip);
+        e.Handled = true;
+    }
+
+    private void OnCardGripMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_cardResizing)
+        {
+            return;
+        }
+
+        var position = e.GetPosition(this);
+        CardResized?.Invoke(
+            Item!,
+            _cardResizeStart.Width + (position.X - _cardResizeOrigin.X),
+            _cardResizeStart.Height + (position.Y - _cardResizeOrigin.Y));
+        e.Handled = true;
+    }
+
+    private void OnCardGripReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        _cardResizing = false;
+        e.Pointer.Capture(null);
+        e.Handled = true;
+    }
+
+    /// <summary>
+    /// Reconciles the card's fields with the visible slots (all of them — a card shows every
+    /// field, no windowing), identified by column; each field is the column's label beside a
+    /// pooled cell. Returns <see langword="true"/> when a field was added or released.
+    /// </summary>
+    public bool UpdateCardCells(IReadOnlyList<ColumnSlot> slots, CellPools pools)
+    {
+        var changed = false;
+        List<Column> released = new();
+        foreach (var pair in _fieldRows)
+        {
+            if (!slots.Any(s => ReferenceEquals(s.Column, pair.Key)))
+            {
+                released.Add(pair.Key);
+            }
+        }
+
+        foreach (var column in released)
+        {
+            var row = _fieldRows[column];
+            _fieldRows.Remove(column);
+            _fieldOrder.Remove(row);
+            DetachCell(row.Cell);
+            _cardFields.Children.Remove(row);
+            row.Children.Remove(row.Cell);   // detach before the pool: a pooled cell must be parentless
+            pools.Return(column, row.Cell);
+            changed = true;
+        }
+
+        foreach (var slot in slots)
+        {
+            if (_fieldRows.TryGetValue(slot.Column, out var existing))
+            {
+                existing.Label.Text = slot.Column.EffectiveTitle;
+                existing.Label.Width = Math.Max(0, CardLabelWidth);
+                continue;
+            }
+
+            var cell = pools.Get(slot.Column);
+            cell.Column = slot.Column;
+            AttachCell(cell);
+            var row = new CardFieldRow(cell)
+            {
+                Height = CardFieldHeight,
+                Label =
+                {
+                    Text = slot.Column.EffectiveTitle,
+                    Width = Math.Max(0, CardLabelWidth),
+                },
+            };
+            _fieldRows[slot.Column] = row;
+            _fieldOrder.Add(row);
+            _cardFields.Children.Add(row);
+            changed = true;
+        }
+
+        // The fields follow the slots' display order; the rows keep their identity across passes.
+        for (var i = 0; i < _fieldOrder.Count && i < slots.Count; i++)
+        {
+            if (!ReferenceEquals(_fieldOrder[i].Cell.Column, slots[i].Column))
+            {
+                var row = _fieldRows[slots[i].Column];
+                _fieldOrder.Remove(row);
+                _fieldOrder.Insert(i, row);
+            }
+        }
+
+        return changed;
+    }
+
+    /// <summary>
+    /// Applies the empty-field gate after a bind: with <paramref name="hideEmpty"/> on, a field
+    /// whose cell content is empty drops out of the card. Cards keep their uniform height —
+    /// the freed space stays blank below the last field.
+    /// </summary>
+    public void ApplyCardFields(bool hideEmpty)
+    {
+        foreach (var row in _fieldOrder)
+        {
+            row.IsVisible = !hideEmpty || !IsEmptyContent(row.Cell.Content);
+        }
+    }
+
+    private static bool IsEmptyContent(object? content) =>
+        content is null || (content is string text && text.Length == 0);
+
+    /// <summary>Whether the card field of <paramref name="column"/> is currently shown; for tests and tooling.</summary>
+    internal bool IsCardFieldVisible(Column column) =>
+        _fieldRows.TryGetValue(column, out var row) && row.IsVisible;
 
     /// <summary>The width the floating detail toggle occupies at the row's leading edge.</summary>
     internal const double DetailToggleIndent = 20;
@@ -428,12 +706,27 @@ public class RowContainer : Panel
         }
     }
 
-    /// <summary>The bottom grid line, a right line per realized cell, and the current-row frame.</summary>
+    /// <summary>The bottom grid line, a right line per realized cell, and the current-row frame; cards paint a border instead.</summary>
     private void PaintLines(DrawingContext context)
     {
         var bounds = new Rect(Bounds.Size);
         if (bounds.Width <= 0 || bounds.Height <= 0)
         {
+            return;
+        }
+
+        if (_isCard)
+        {
+            if (CardBorderBrush is { } cardBorder)
+            {
+                GridChrome.PaintFrame(context, cardBorder, bounds);
+            }
+
+            if (IsCurrent && CurrentBorderBrush is { } current)
+            {
+                GridChrome.PaintFrame(context, current, bounds);
+            }
+
             return;
         }
 
@@ -581,6 +874,17 @@ public class RowContainer : Panel
         }
 
         _cells.Clear();
+
+        foreach (var (column, row) in _fieldRows)
+        {
+            DetachCell(row.Cell);
+            _cardFields.Children.Remove(row);
+            row.Children.Remove(row.Cell);   // detach before the pool: a pooled cell must be parentless
+            pools.Return(column, row.Cell);
+        }
+
+        _fieldRows.Clear();
+        _fieldOrder.Clear();
     }
 
     // Pointer enter/leave of a cell: routed events bubbling from inside an editor count as the
@@ -609,9 +913,33 @@ public class RowContainer : Panel
 
     protected override Size MeasureOverride(Size availableSize)
     {
-        var selectorWidth = _selectorPane.Width;
         _backdrop.Measure(default);
         _lines.Measure(default);
+
+        if (_isCard)
+        {
+            // The title: the template's presenter, or the item's string. Both derive from the
+            // item, which the presenter assigned before measuring.
+            _cardTitleText.Text = Item?.ToString();
+            _cardTitleText.IsVisible = CardTitleTemplate is null;
+            _cardTitlePresenter.IsVisible = CardTitleTemplate is not null;
+            _cardTitlePresenter.Content = Item;
+            _cardTitlePresenter.ContentTemplate = CardTitleTemplate;
+
+            _cardTitleText.Measure(new Size(availableSize.Width, CardTitleHeight));
+            _cardTitlePresenter.Measure(new Size(availableSize.Width, CardTitleHeight));
+            foreach (var row in _fieldOrder)
+            {
+                row.Measure(new Size(availableSize.Width, CardFieldHeight));
+            }
+
+            _cardGrip.Measure(new Size(8, 8));
+            return new Size(
+                availableSize.Width,
+                CardTitleHeight + _fieldOrder.Count * CardFieldHeight);
+        }
+
+        var selectorWidth = _selectorPane.Width;
         _selectorPane.Measure(new Size(selectorWidth, availableSize.Height));
         _fixedCells.Measure(availableSize);
         _scrollCells.Measure(availableSize);
@@ -623,13 +951,30 @@ public class RowContainer : Panel
 
     protected override Size ArrangeOverride(Size finalSize)
     {
+        _backdrop.Arrange(new Rect(finalSize));
+        _lines.Arrange(new Rect(finalSize));
+
+        if (_isCard)
+        {
+            _cardTitleText.Arrange(new Rect(0, 0, finalSize.Width, CardTitleHeight));
+            _cardTitlePresenter.Arrange(new Rect(0, 0, finalSize.Width, CardTitleHeight));
+            var y = CardTitleHeight;
+            foreach (var row in _fieldOrder)
+            {
+                row.Arrange(new Rect(0, y, finalSize.Width, CardFieldHeight));
+                y += CardFieldHeight;
+            }
+
+            _cardGrip.Arrange(new Rect(finalSize));
+            CurrentCardSize = finalSize;
+            return finalSize;
+        }
+
         var selectorWidth = _selectorPane.Width;
         var scrollWidth = Math.Max(0, finalSize.Width - selectorWidth - _fixedWidth);
-        _backdrop.Arrange(new Rect(finalSize));
         _selectorPane.Arrange(new Rect(0, 0, selectorWidth, finalSize.Height));
         _fixedCells.Arrange(new Rect(selectorWidth, 0, _fixedWidth, finalSize.Height));
         _scrollCells.Arrange(new Rect(selectorWidth + _fixedWidth, 0, scrollWidth, finalSize.Height));
-        _lines.Arrange(new Rect(finalSize));
         // The slot is the whole row; the button's Width/Height and Left/Center alignment
         // place the 18×18 toggle over the first cell's leading edge.
         _detailToggle.Arrange(new Rect(finalSize));
@@ -646,7 +991,8 @@ public class RowContainer : Panel
         {
             _backdrop.InvalidateVisual();
         }
-        else if (change.Property == CurrentBorderBrushProperty || change.Property == GridLinesBrushProperty)
+        else if (change.Property == CurrentBorderBrushProperty || change.Property == GridLinesBrushProperty
+            || change.Property == CardBorderBrushProperty)
         {
             _lines.InvalidateVisual();
         }

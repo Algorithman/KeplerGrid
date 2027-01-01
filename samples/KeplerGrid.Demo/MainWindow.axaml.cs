@@ -11,6 +11,7 @@ using Avalonia.Platform.Storage;
 using KeplerGrid;
 using KeplerGrid.Data;
 using KeplerGrid.Export;
+using KeplerGrid.Print;
 using KeplerGrid.Settings;
 using KeplerGrid.Editing;
 
@@ -517,6 +518,14 @@ public partial class MainWindow : Window
         exporter.Export(file.Path.LocalPath);
         Status.Text = $"Exported Excel to {file.Path.LocalPath}";
     }
+
+    /// <summary>Opens the built-in print preview (pages, zoom, orientation, save-to-PDF).</summary>
+    private void OnPrint(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        Grid.ShowPrintPreview(new PrintSettings
+        {
+            Title = OrdersCheck.IsChecked == true ? "Orders" : "Employees",
+            FixedColumnCount = OrdersCheck.IsChecked == true ? 1 : 0,
+        });
 
     /// <summary>The storage save picker (the app owns file dialogs; the grid only writes streams).</summary>
     private async Task<IStorageFile?> PickExportFileAsync(string title, string extension)

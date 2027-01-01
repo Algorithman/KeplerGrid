@@ -196,7 +196,7 @@ Items marked ★ are the ones which are highest priority for the Avalonia MVP.
 - [x] Export options: include column headers / use field names, detail depth, repeat parent data, culture, date/numeric/floating-point formats, CSV separator/text-qualifier/newline; per-column `Exportable` gate; stat rows (root + `StatFunctionDepth` group levels) *(stats in details: deferred — detail relations have no stat configuration yet; raw-key FK export, OOXML, async/progress: deferred)*
 - [ ] Per-column export customization via `ExportColumn` / `ExportContext` *(v1: `ExportColumn` model records + `Column.Exportable`; custom serialization by subclassing the exporter)*
 - [x] ★ Print + print preview: `ShowPrintPreview` (navigation, zoom, one/two-page, orientation, Save PDF) and `PrintToPdf` over the public `KeplerGridPaginator` (pure pagination: fixed columns repeated per horizontal slice, column headers repeated per page, rows never split, horizontal/vertical page order, exact page count, page ranges with document numbering); page header/footer bands carry the title and "Page N of M" *(hardware printing stays app-side — Avalonia ships no print stack; vector PDF: deferred)*
-- [ ] ★ XPS export (`ExportToXps`) with page size, imageable area, page range, compression, progress callback
+- [x] ★ XPS export (`ExportToXps`) with page size, imageable area, page range (via `PrintSettings`), compression + progress callback (`XpsExportOptions`) — vector `XpsPageWriter`: FixedPage markup with paths/glyphs, fonts embedded as obfuscated OpenType parts with per-page Required Resource relationships; preview gained Save XPS
 
 ## 17. Printing & print preview
 

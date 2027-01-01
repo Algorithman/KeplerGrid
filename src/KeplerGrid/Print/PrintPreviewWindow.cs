@@ -76,6 +76,7 @@ public class PrintPreviewWindow : Window
         });
         AddButton("⇄ Orientation", ToggleOrientation);
         AddButton("Save PDF…", SavePdf);
+        AddButton("Save XPS…", SaveXps);
         return panel;
     }
 
@@ -116,6 +117,21 @@ public class PrintPreviewWindow : Window
         if (file is not null)
         {
             _grid.PrintToPdf(file.Path.LocalPath, _paginator.Settings);
+        }
+    }
+
+    private async void SaveXps()
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Save as XPS",
+            SuggestedFileName = $"{_paginator.Settings.Title ?? "keplergrid"}.xps",
+            DefaultExtension = "xps",
+            FileTypeChoices = [new FilePickerFileType("XPS") { Patterns = ["*.xps"] }],
+        });
+        if (file is not null)
+        {
+            _grid.ExportToXps(file.Path.LocalPath, _paginator.Settings);
         }
     }
 

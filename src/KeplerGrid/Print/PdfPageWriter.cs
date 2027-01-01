@@ -10,7 +10,8 @@ namespace KeplerGrid.Print;
 /// <summary>
 /// Writes a paginator's pages as a PDF: each page's drawing rasterizes at the configured DPI
 /// into a bitmap that lands on a Skia PDF page. Rasterized pages are the v1 handoff — vector
-/// text in PDFs needs a DrawingContext-over-SKCanvas bridge (deferred with T3-6).
+/// text in PDFs needs a DrawingContext-over-SKCanvas bridge (deferred; the XPS writer's
+/// markup serializer is the vector path for now).
 /// </summary>
 public static class PdfPageWriter
 {

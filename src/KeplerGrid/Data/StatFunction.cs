@@ -40,6 +40,13 @@ public abstract class StatFunction
     /// <summary>The properties the function reads. One for most functions, two for Covariance/Correlation, none for Count.</summary>
     public IReadOnlyList<ItemProperty> Properties { get; }
 
+    /// <summary>
+    /// Whether the statistical formulas use the sample (n−1) or the entire-population (n) form —
+    /// the Excel exporter reads it to emit STDEV vs. STDEVP and VAR vs. VARP. Default <see
+    /// langword="true"/> (sample); only the variance-family functions override it.
+    /// </summary>
+    public virtual bool IsSample => true;
+
     /// <summary>The current result, or <see langword="null"/> when there is no data for one.</summary>
     public abstract object? Result { get; }
 
@@ -333,6 +340,8 @@ public static class Stats
     {
         private readonly List<double> _values = new();
 
+        public override bool IsSample => sample;
+
         public override object? Result
         {
             get
@@ -485,6 +494,8 @@ public static class Stats
     private sealed class CovarianceFunction(ItemProperty x, ItemProperty y, bool sample)
         : PairFunction("Covariance", x, y)
     {
+        public override bool IsSample => sample;
+
         public override object? Result
         {
             get

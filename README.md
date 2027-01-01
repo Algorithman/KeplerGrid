@@ -20,6 +20,7 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 - Drag column headers into the group-by area; reorder levels by dragging chips
 - Hierarchical group-by: the group-by area is a tree — the master's levels plus one row per detail relation; chips drag between rows to move a level across contexts (detail relations own their grouping, shared by every nested grid)
 - Flattened tree mode: `MasterDetailLayout = Flatten` renders the children as inline rows under their master — each cell at the mapped master column's position (field-name mapping; unmapped strips stay empty), the relation's sort first with the master's sort as the secondary, and the keyboard currency walking onto child rows
+- CSV + Excel file export: `ExportToCsv`/`ExportToExcel` (stream or file) with a `CsvExporter`/`ExcelExporter` option surface — headers vs. field names, detail depth, repeat-parent data, culture and date/number formats, per-column `Exportable` gating, group-header rows, and the stats row as **real Excel formulas** (`ExportStatFunctionsAsFormulas`, default on)
 - Expandable groups with customizable group headers and inline stats *(group footers: TODO)*
 
 **Filtering**
@@ -41,11 +42,11 @@ A high-performance data grid control for [Avalonia](https://avaloniaui.net) — 
 - Built-in search (Ctrl+F): incremental, debounced, highlight matches, expand collapsed groups around hits, F3 navigation
 - Stats/aggregates (count, sum, avg, min, max, …) in a stat row and inline in group headers, with format/culture/label placement and an editor window
 - Settings persistence (`SaveUserSettings`/`LoadUserSettings`) through a host-provided repository: widths, positions, visibility, titles, fixed columns, sorting, grouping, filters, stat cells — scope flag-selectable
-- CSV/Excel file export, printing and print preview *(TODO — Tier 3)*
+- CSV + Excel file export *(printing and print preview: TODO — Tier 3)*
 
 ## Status
 
-🚧 Early development. **Tier 1 is done** — table view with recycling, fixed columns, multi-column sort, filter row, auto-filter, grouping, selection and currency, foreign-key display values, theming. **Tier 2 is complete** — the editing pipeline (triggers, type-to-edit, default editors by type, custom editors, commit timing, read-only layering, unbound/calculated columns — which sort and filter by their computed values), the insertion row (Default/Continuous modes, default seeding, empty-commit discard, `OverrideReadOnlyForInsertion`, opt-in Delete-key removal), validation (rules on grid and columns, `IDataErrorInfo`, restrictive vs. non-restrictive, cascade), the column chooser and header context menu, the advanced filter editor, clipboard copy and drag-out, search, the stats UI, settings persistence, scroll tips, item container styles and three themes. **Master-detail (nested child grids, recursive) and the hierarchical group-by tree are done**; Tier 3 continues with CSV/Excel file export, printing, merged headers, cell spanning, card views; the feature list above marks what is not in yet.
+🚧 Early development. **Tier 1 is done** — table view with recycling, fixed columns, multi-column sort, filter row, auto-filter, grouping, selection and currency, foreign-key display values, theming. **Tier 2 is complete** — the editing pipeline (triggers, type-to-edit, default editors by type, custom editors, commit timing, read-only layering, unbound/calculated columns — which sort and filter by their computed values), the insertion row (Default/Continuous modes, default seeding, empty-commit discard, `OverrideReadOnlyForInsertion`, opt-in Delete-key removal), validation (rules on grid and columns, `IDataErrorInfo`, restrictive vs. non-restrictive, cascade), the column chooser and header context menu, the advanced filter editor, clipboard copy and drag-out, search, the stats UI, settings persistence, scroll tips, item container styles and three themes. **Master-detail, the hierarchical group-by tree, the flattened tree mode and CSV/Excel file export are done**; Tier 3 continues with printing and print preview, merged headers, cell spanning, card views; the feature list above marks what is not in yet.
 
 ### Insertion row
 

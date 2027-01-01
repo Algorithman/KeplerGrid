@@ -45,6 +45,10 @@ public class Column : AvaloniaObject
     public static readonly StyledProperty<Data.CellSpanningDirection> CellSpanningDirectionProperty =
         AvaloniaProperty.Register<Column, Data.CellSpanningDirection>(nameof(CellSpanningDirection), Data.CellSpanningDirection.None);
 
+    /// <summary>Whether the file exporters (CSV, Excel) include the column. Default <see langword="true"/>; a column hidden in the grid still exports — this gate is the export's own.</summary>
+    public static readonly StyledProperty<bool> ExportableProperty =
+        AvaloniaProperty.Register<Column, bool>(nameof(Exportable), defaultValue: true);
+
     public static readonly StyledProperty<IDataTemplate?> CellTemplateProperty =
         AvaloniaProperty.Register<Column, IDataTemplate?>(nameof(CellTemplate));
 
@@ -137,6 +141,13 @@ public class Column : AvaloniaObject
     {
         get => GetValue(VisibleProperty);
         set => SetValue(VisibleProperty, value);
+    }
+
+    /// <summary>Whether the file exporters (CSV, Excel) include the column. Default <see langword="true"/>.</summary>
+    public bool Exportable
+    {
+        get => GetValue(ExportableProperty);
+        set => SetValue(ExportableProperty, value);
     }
 
     /// <summary>The direction the column's cells may span across in the flattened-tree layout (declared now; the spanning engine arrives with cell spanning).</summary>
@@ -375,6 +386,7 @@ public class Column : AvaloniaObject
             MinWidth = MinWidth,
             MaxWidth = MaxWidth,
             Visible = Visible,
+            Exportable = Exportable,
             CellTemplate = CellTemplate,
             ReadOnly = ReadOnly,
             OverrideReadOnlyForInsertion = OverrideReadOnlyForInsertion,

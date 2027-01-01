@@ -4,10 +4,13 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using KeplerGrid;
 using KeplerGrid.Data;
+using KeplerGrid.Export;
 using KeplerGrid.Settings;
 using KeplerGrid.Editing;
 
@@ -478,6 +481,55 @@ public partial class MainWindow : Window
 
     private void OnDeleteKeyChanged(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
         Grid.IsDeleteCommandEnabled = DeleteKeyCheck.IsChecked == true;
+
+    // ---- Exporting ------------------------------------------------------------------------------
+    //
+    // The buttons write every view item (grouped structure included) through the file exporters;
+    // the demo configures them inline — detail depth for the orders dataset, repeat-parent for a
+    // flat analysis, formulas for the stats row. The save dialog is the app's job, not the grid's.
+
+    private async void OnExportCsv(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        var file = await PickExportFileAsync("CSV (comma separated)", "csv");
+        if (file is null)
+        {
+            return;
+        }
+
+        var exporter = new CsvExporter(Grid);
+        exporter.Export(file.Path.LocalPath);
+        Status.Text = $"Exported CSV to {file.Path.LocalPath}";
+    }
+
+    private async void OnExportExcel(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        var file = await PickExportFileAsync("Excel SpreadsheetML", "xml");
+        if (file is null)
+        {
+            return;
+        }
+
+        var exporter = new ExcelExporter(Grid)
+        {
+            DetailDepth = OrdersCheck.IsChecked == true ? 1 : 0,
+            RepeatParentData = OrdersCheck.IsChecked == true,
+        };
+        exporter.Export(file.Path.LocalPath);
+        Status.Text = $"Exported Excel to {file.Path.LocalPath}";
+    }
+
+    /// <summary>The storage save picker (the app owns file dialogs; the grid only writes streams).</summary>
+    private async Task<IStorageFile?> PickExportFileAsync(string title, string extension)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = title,
+            SuggestedFileName = $"keplergrid-export.{extension}",
+            DefaultExtension = extension,
+            FileTypeChoices = [new FilePickerFileType(extension.ToUpperInvariant()) { Patterns = [$"*.{extension}"] }],
+        });
+        return file;
+    }
 }
 
 /// <summary>The demo's sample row: a mix of shapes so sorting shows typed comparisons. Notifies, so the grid sees edits.</summary>

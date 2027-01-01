@@ -2492,7 +2492,7 @@ public partial class KeplerGrid : TemplatedControl
     /// order), then the master's sort mapped through field names as the secondary order — read
     /// only, never written into the shared configuration collections.
     /// </summary>
-    private static List<object> OrderChildrenForFlatten(DataGridCollectionView childView, IReadOnlyList<SortDescription> masterSorts)
+    internal static List<object> OrderChildrenForFlatten(DataGridCollectionView childView, IReadOnlyList<SortDescription> masterSorts)
     {
         IEnumerable<object> ordered = childView;
         for (var i = masterSorts.Count - 1; i >= 0; i--)   // least significant first: stable OrderBy chains

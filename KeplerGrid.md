@@ -192,9 +192,9 @@ Items marked ★ are the ones which are highest priority for the Avalonia MVP.
 
 - [ ] ★ Ctrl+C copies the selection simultaneously in CSV, Unicode text, tab-CSV and HTML formats (replaceable exporter per format)
 - [ ] Drag selected content out of the grid onto other apps (same multi-format data object)
-- [ ] File/stream exporters: CSV, Excel (SpreadsheetML XML)
-- [ ] Export options: include column headers / use field names, detail depth, repeat parent data, stats in details, stat depth, culture, date/numeric/floating-point formats, CSV separator/text-qualifier/newline, HTML delimiters
-- [ ] Per-column export customization via `ExportColumn` / `ExportContext`
+- [x] File/stream exporters: `CsvExporter` (separator/text-qualifier/newline; strings always qualified, UTF-8 with BOM for files) and `ExcelExporter` (SpreadsheetML 2003: single worksheet, typed cells, multiline CDATA, freeze panes over the header row and `FixedColumnCount`, group-header rows, `ExportStatFunctionsAsFormulas` — default true — with R1C1-relative ranges over the exported rows and per-parameter column offsets); `ExportToCsv`/`ExportToExcel` stream + file overloads on the grid
+- [x] Export options: include column headers / use field names, detail depth, repeat parent data, culture, date/numeric/floating-point formats, CSV separator/text-qualifier/newline; per-column `Exportable` gate; stat rows (root + `StatFunctionDepth` group levels) *(stats in details: deferred — detail relations have no stat configuration yet; raw-key FK export, OOXML, async/progress: deferred)*
+- [ ] Per-column export customization via `ExportColumn` / `ExportContext` *(v1: `ExportColumn` model records + `Column.Exportable`; custom serialization by subclassing the exporter)*
 - [ ] ★ XPS export (`ExportToXps`) with page size, imageable area, page range, compression, progress callback
 
 ## 17. Printing & print preview
